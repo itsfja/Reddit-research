@@ -30,6 +30,7 @@ and wait for explicit approval before making a single paid API call.
 | Date | Item | Provider | Authorised? | Cost |
 |---|---|---|---|---|
 | 2026-12-15 | Repository scaffolding, docs, Arctic Shift pilot fetcher, DuckDB & local rule extractor | Local / Open Source / Arctic Shift | Pre-approved (£0) | **£0.00** |
+| 2026-12-15 | Phase 1 dual-subreddit 4-month pilot (`r/biohacking` + `r/Biohackers`, 5,530 usable messages), dosage consensus/convergence engine, and accuracy audit | Local / Open Source / Arctic Shift | Pre-approved (£0) | **£0.00** |
 
 ---
 

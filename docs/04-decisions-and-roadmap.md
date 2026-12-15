@@ -28,10 +28,19 @@ Tell us if you have a **specific niche focus** (e.g., peptides only, sleep suppl
 
 ---
 
+## Confirmed Scope (Owner Decisions — 15 Dec 2026)
+
+1. **Non-commercial personal research:** Staying 100% on free Arctic Shift archives + local DuckDB (£0.00 external spend).
+2. **Subreddits:** **Both** `r/biohacking` (peptide/GLP-1 heavy) and `r/Biohackers` (broad mainstream supplements/longevity/peptides), compared side by side.
+3. **Coverage:** All peptides, supplements, regimens (route + schedule), normalised dosages, **dosage consensus & convergence over time**, and side effects.
+4. **Compute path:** Stay strictly £0 using local Python/DuckDB + subscription-only auditing here; optional local LLM extraction later on the owner's 16 GB VRAM / 64 GB RAM hardware if deeper nuance is needed on full-archive runs.
+
+---
+
 ## Phased Roadmap
 
 - [x] **Phase 0 — Foundations & Docs:** Repo structure, plain-English guides, cost/privacy guardrails, editable YAML lexicons, working zero-cost pilot pipeline, and unit tests.
-- [ ] **Phase 1 — Pilot Review & Lexicon Tuning:** Pull 30 days of `r/biohacking` (and/or `r/Biohackers`), inspect false positives/negatives on ~100 real comments, and refine `products.yaml` / `symptoms.yaml`.
-- [ ] **Phase 2 — Full Historical Backfill:** Download the entire subreddit history politely into local DuckDB, verify completeness (no date gaps), and generate full longitudinal trends + side-effect ROR tables.
-- [ ] **Phase 3 — Validation & Optional AI Upgrade:** Hand-score a 200-comment "gold set" to measure real precision/recall; decide whether rule-based accuracy is enough or whether to add a local/approved LLM pass for complex stacks.
-- [ ] **Phase 4 — Interactive Dashboard (Free):** Export an interactive standalone HTML explorer (charts, product search, side-effect breakdown, stack network) directly from the anonymised DuckDB aggregates.
+- [x] **Phase 1 — Dual-Subreddit Pilot, Dosage Consensus & Audit:** Expanded lexicons (~95 peptides/supplements/protocols, 27 side effects), built dosage consensus + time-convergence + regimen/route extraction + cross-subreddit comparison, ran a 4-month stratified pilot (`Sep–Dec 2026`, 5,530 usable messages across both subreddits), audited false positives (confounding-by-indication & reconstitution math), and tightened guards.
+- [ ] **Phase 2 — Full Historical Backfill:** Download multi-year history for `r/biohacking` (2021–2026) and `r/Biohackers` (2012–2026) politely into local DuckDB to unlock true multi-year **quarterly convergence curves** and higher-powered side-effect ROR tables.
+- [ ] **Phase 3 — Validation & Optional Local LLM Pass (16 GB / 64 GB box):** Hand-score a 200-comment gold set; optionally run an open-weights local model (e.g., Qwen/Llama via Ollama/vLLM at £0) on pre-filtered messages to cleanly separate complex stacks and subtle confounding-by-indication.
+- [ ] **Phase 4 — Interactive Dashboard (Free):** Export an interactive standalone HTML explorer (charts, product search, dosage convergence timelines, side-effect ROR explorer, stack network) directly from anonymised DuckDB aggregates.

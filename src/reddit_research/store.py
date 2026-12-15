@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from pathlib import Path
 
 import duckdb
 
@@ -55,13 +54,28 @@ CREATE TABLE IF NOT EXISTS product_mentions (
     author_hash VARCHAR NOT NULL,
     created_utc BIGINT NOT NULL,
     compound VARCHAR NOT NULL,
+    category VARCHAR NOT NULL,
     product_form VARCHAR,
     matched_alias VARCHAR NOT NULL,
     match_source VARCHAR NOT NULL,
     experience_type VARCHAR NOT NULL,
     doses_json VARCHAR NOT NULL,
     timings_json VARCHAR NOT NULL,
+    routes_json VARCHAR NOT NULL,
     stack_size INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dose_events (
+    message_id VARCHAR NOT NULL,
+    subreddit VARCHAR NOT NULL,
+    author_hash VARCHAR NOT NULL,
+    created_utc BIGINT NOT NULL,
+    compound VARCHAR NOT NULL,
+    dose_value DOUBLE NOT NULL,
+    dose_unit VARCHAR NOT NULL,
+    raw_dose VARCHAR NOT NULL,
+    attribution VARCHAR NOT NULL,
+    experience_type VARCHAR NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS symptom_mentions (
@@ -110,10 +124,25 @@ LEFT JOIN comments parent_c
 """
 
 
+def _ensure_extracted_table_columns(conn: duckdb.DuckDBPyConnection) -> None:
+    """Safely migrate derived extraction tables if upgrading from an older schema."""
+    existing = {
+        row[0]
+        for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'product_mentions'"
+        ).fetchall()
+    }
+    if existing and ("category" not in existing or "routes_json" not in existing):
+        # Derived tables are rebuilt cleanly by `reddit-research extract`
+        conn.execute("DROP TABLE IF EXISTS product_mentions")
+        conn.execute("DROP TABLE IF EXISTS dose_events")
+
+
 def connect_db(settings: Settings) -> duckdb.DuckDBPyConnection:
     """Open the local DuckDB database and ensure all tables/views exist."""
     settings.ensure_dirs()
     conn = duckdb.connect(str(settings.db_path))
+    _ensure_extracted_table_columns(conn)
     conn.execute(SCHEMA_SQL)
     return conn
 
