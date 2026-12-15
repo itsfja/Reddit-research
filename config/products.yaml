@@ -403,7 +403,7 @@ products:
     category: fatty_acid
     dose_unit: mg
     plausible_range: [250.0, 6000.0]
-    aliases: ["omega 3", "omega-3", "fish oil", "krill oil", "epa/dha", "cod liver oil"]
+    aliases: ["omega 3", "omega-3", "fish oil", "krill oil", "epa/dha", "cod liver oil", "epa", "dha"]
 
   - compound: l_theanine
     category: amino_acid
@@ -665,3 +665,106 @@ products:
   - compound: sleep_tracker
     category: device
     aliases: ["oura ring", "oura", "whoop", "eight sleep", "8sleep"]
+
+  # =========================================================================
+  # 12. AUDIT-DISCOVERED BIOHACKING COMPOUNDS (Added from Phase 1 Pilot Scan)
+  # =========================================================================
+  - compound: tadalafil
+    category: prescription
+    dose_unit: mg
+    plausible_range: [2.5, 20.0]
+    aliases: ["tadalafil", "cialis"]
+
+  - compound: astaxanthin
+    category: antioxidant
+    dose_unit: mg
+    plausible_range: [2.0, 24.0]
+    aliases: ["astaxanthin"]
+
+  - compound: piracetam
+    category: nootropic
+    dose_unit: mg
+    plausible_range: [400.0, 4800.0]
+    aliases: ["piracetam", "phenylpiracetam", "aniracetam", "oxiracetam", "noopept"]
+
+  - compound: biotin
+    category: vitamin
+    dose_unit: mcg
+    plausible_range: [300.0, 10000.0]
+    aliases: ["biotin", "vitamin b7"]
+
+  - compound: selenium
+    category: mineral
+    dose_unit: mcg
+    plausible_range: [50.0, 400.0]
+    aliases: ["selenium", "selenomethionine"]
+
+  - compound: iodine
+    category: mineral
+    dose_unit: mcg
+    plausible_range: [100.0, 12500.0]
+    aliases: ["iodine", "lugol's iodine", "lugols iodine", "potassium iodide"]
+
+  - compound: potassium
+    category: mineral
+    dose_unit: mg
+    plausible_range: [99.0, 4700.0]
+    aliases: ["potassium citrate", "potassium chloride", "potassium supplement"]
+
+  - compound: calcium
+    category: mineral
+    dose_unit: mg
+    plausible_range: [100.0, 2000.0]
+    aliases: ["calcium supplement", "calcium citrate", "calcium carbonate"]
+
+  - compound: l_citrulline
+    category: amino_acid
+    dose_unit: g
+    plausible_range: [1.5, 12.0]
+    aliases: ["l-citrulline", "l citrulline", "citrulline", "citrulline malate"]
+
+  - compound: beta_alanine
+    category: amino_acid
+    dose_unit: g
+    plausible_range: [1.0, 6.4]
+    aliases: ["beta-alanine", "beta alanine"]
+
+  - compound: phosphatidylserine
+    category: nootropic
+    dose_unit: mg
+    plausible_range: [100.0, 800.0]
+    aliases: ["phosphatidylserine"]
+
+  - compound: finasteride
+    category: prescription
+    dose_unit: mg
+    plausible_range: [0.25, 5.0]
+    aliases: ["finasteride", "dutasteride"]
+
+  - compound: minoxidil
+    category: prescription
+    dose_unit: mg
+    plausible_range: [0.625, 10.0]
+    aliases: ["minoxidil", "oral minoxidil"]
+
+  - compound: aromatase_inhibitor
+    category: hormone
+    dose_unit: mg
+    plausible_range: [0.125, 25.0]
+    aliases: ["aromasin", "exemestane", "anastrozole", "arimidex"]
+
+  - compound: statin
+    category: prescription
+    dose_unit: mg
+    plausible_range: [2.5, 80.0]
+    aliases: ["rosuvastatin", "atorvastatin", "pitavastatin", "ezetimibe"]
+
+  - compound: probiotics
+    category: metabolic
+    aliases: ["probiotic", "probiotics", "kefir", "saccharomyces boulardii", "akkermansia", "l. reuteri", "l reuteri"]
+
+  - compound: psyllium_fiber
+    category: metabolic
+    dose_unit: g
+    plausible_range: [2.0, 30.0]
+    aliases: ["psyllium", "psyllium husk", "metamucil", "inulin"]

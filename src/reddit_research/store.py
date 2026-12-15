@@ -91,6 +91,15 @@ CREATE TABLE IF NOT EXISTS symptom_mentions (
     experience_type VARCHAR NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS llm_extractions (
+    message_id VARCHAR NOT NULL,
+    subreddit VARCHAR NOT NULL,
+    model_name VARCHAR NOT NULL,
+    extracted_json VARCHAR NOT NULL,
+    processed_utc BIGINT NOT NULL,
+    PRIMARY KEY (message_id, subreddit, model_name)
+);
+
 -- Unified view attaching every comment to its parent post title & parent comment
 CREATE OR REPLACE VIEW messages_with_context AS
 SELECT

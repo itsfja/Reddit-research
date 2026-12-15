@@ -34,6 +34,10 @@ If you are new to data pipelines, Reddit archives, or statistics, read these in 
    What free archives are still alive in Dec 2026, what happened to Academic Torrents, and real commercial pricing (Reddit API, Brandwatch, Bright Data, Apify).
 6. **[06 — Dosage Consensus & Convergence Guide](docs/06-dosage-consensus-guide.md)**  
    How we filter out vial sizes & food weights, normalise units, measure whether users agree on a dose, and track convergence over time.
+7. **[07 — Phase 1 Pilot Accuracy Audit & Scorecard](docs/07-pilot-audit-scorecard.md)**  
+   Real failure modes caught in our 5,530-message pilot (mega-lists, lab values, confounding by indication) and the exact fixes applied.
+8. **[08 — Local Qwen Setup & 16 GB / 64 GB Sizing Guide](docs/08-local-qwen-guide.md)**  
+   Step-by-step guide to running `qwen2.5:14b` or `qwen2.5:7b` locally on your own hardware at £0 cost for a full multi-year run.
 
 ---
 
@@ -51,30 +55,22 @@ pip install -e ".[dev]"
 pytest
 ```
 
-### 3. Download a small pilot sample (free via Arctic Shift)
+### 3. Download, load, extract & analyse (100% free)
 ```bash
-# Example: pull the last 7 days of posts and comments from r/biohacking (capped safely)
-reddit-research fetch --subreddit biohacking --days 7 --max-posts 200 --max-comments 1000
+reddit-research run-pilot --subreddit biohacking --days 30 --max-posts 300 --max-comments 1500
+reddit-research run-pilot --subreddit Biohackers --days 30 --max-posts 300 --max-comments 1500
+reddit-research compare --subreddits biohacking Biohackers --out reports/comparison.md
+reddit-research dashboard --subreddits biohacking Biohackers --out reports/dashboard.html
 ```
 
-### 4. Load into the local database & link replies to their parent threads
+### 4. Optional Stage B: Upgrade accuracy with Local Qwen (£0 on 16 GB / 64 GB box)
 ```bash
-reddit-research load --subreddit biohacking
-```
+# Check exact candidate count & GPU runtime estimate first (calls nothing):
+reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b --dry-run
 
-### 5. Extract products, doses, and side effects (100% free local rule engine)
-```bash
-reddit-research extract --subreddit biohacking
-```
-
-### 6. Generate a human-readable Markdown report
-```bash
-reddit-research analyze --subreddit biohacking --out reports/pilot_biohacking.md
-```
-
-Or run steps 3–6 in one go:
-```bash
-reddit-research run-pilot --subreddit biohacking --days 7 --max-posts 200 --max-comments 1000
+# Run resumable local Qwen extraction & apply clean causal results:
+reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b
+reddit-research apply-llm --subreddit biohacking --model qwen2.5:14b
 ```
 
 ---

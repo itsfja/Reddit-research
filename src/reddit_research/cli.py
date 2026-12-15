@@ -8,6 +8,13 @@ from pathlib import Path
 
 from .analyze import generate_comparison_report, generate_report
 from .config import Settings
+from .dashboard import generate_dashboard_html
+from .extract_llm import (
+    DEFAULT_LOCAL_ENDPOINT,
+    DEFAULT_QWEN_MODEL,
+    apply_llm_extractions_to_tables,
+    run_local_llm_extraction,
+)
 from .extract_rules import run_extraction
 from .fetch import fetch_subreddit
 from .store import load_jsonl_into_db
@@ -43,9 +50,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_load = sub.add_parser("load", help="Load local JSONL files into DuckDB & build thread context.")
     p_load.add_argument("--subreddit", default="biohacking")
 
-    # extract
-    p_ext = sub.add_parser("extract", help="Run 100% free local rule/lexicon extraction into DuckDB.")
+    # extract (Stage A rules)
+    p_ext = sub.add_parser("extract", help="Run 100% free local Stage-A rule/lexicon extraction into DuckDB.")
     p_ext.add_argument("--subreddit", default="biohacking")
+
+    # extract-llm (Stage B local Qwen via Ollama/vLLM)
+    p_llm = sub.add_parser(
+        "extract-llm",
+        help="Run resumable Stage-B extraction via local Qwen (Ollama/vLLM, £0 localhost/LAN guardrail).",
+    )
+    p_llm.add_argument("--subreddit", default="biohacking")
+    p_llm.add_argument("--model", default=DEFAULT_QWEN_MODEL, help=f"Local model name (default: {DEFAULT_QWEN_MODEL})")
+    p_llm.add_argument(
+        "--endpoint",
+        default=DEFAULT_LOCAL_ENDPOINT,
+        help=f"Local OpenAI-compatible endpoint (default: {DEFAULT_LOCAL_ENDPOINT})",
+    )
+    p_llm.add_argument(
+        "--all-product-messages",
+        action="store_true",
+        help="Process all product-matched messages instead of only dose/symptom candidates",
+    )
+    p_llm.add_argument("--limit", type=int, default=None, help="Optional cap on messages to process in this run")
+    p_llm.add_argument("--dry-run", action="store_true", help="Print candidate counts without calling the LLM")
+    p_llm.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Override localhost/LAN guardrail (only use with explicit spend approval)",
+    )
+
+    # apply-llm
+    p_apply = sub.add_parser(
+        "apply-llm",
+        help="Apply cached local Qwen extractions into DuckDB dose & side-effect tables (excluding indications).",
+    )
+    p_apply.add_argument("--subreddit", default="biohacking")
+    p_apply.add_argument("--model", default=DEFAULT_QWEN_MODEL)
 
     # analyze
     p_ana = sub.add_parser("analyze", help="Generate an anonymised Markdown analytics report.")
@@ -62,7 +102,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--min-users", type=int, default=3)
     p_cmp.add_argument("--min-dose-users", type=int, default=3)
 
-    # run-pilot (all 4 steps together)
+    # dashboard
+    p_dash = sub.add_parser("dashboard", help="Build a standalone offline-friendly interactive HTML dashboard.")
+    p_dash.add_argument("--subreddits", nargs="+", default=["biohacking", "Biohackers"])
+    p_dash.add_argument("--out", type=Path, default=None, help="Output HTML file (default: reports/dashboard.html)")
+    p_dash.add_argument("--min-users", type=int, default=3)
+    p_dash.add_argument("--min-dose-users", type=int, default=3)
+
+    # run-pilot
     p_pilot = sub.add_parser("run-pilot", help="Run fetch -> load -> extract -> analyze end-to-end.")
     p_pilot.add_argument("--subreddit", default="biohacking")
     p_pilot.add_argument("--days", type=int, default=30)
@@ -116,6 +163,37 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    if args.command == "extract-llm":
+        res = run_local_llm_extraction(
+            args.subreddit,
+            settings,
+            endpoint=args.endpoint,
+            model_name=args.model,
+            symptoms_or_doses_only=not args.all_product_messages,
+            limit=args.limit,
+            dry_run=args.dry_run,
+            allow_remote=args.allow_remote,
+        )
+        remaining = max(0, res.candidate_messages - res.already_cached - res.processed_now)
+        est_min_7b = round((remaining * 1.5) / 60.0, 1)
+        est_min_14b = round((remaining * 3.0) / 60.0, 1)
+        mode_tag = "[DRY RUN] " if args.dry_run else ""
+        print(
+            f"{mode_tag}r/{res.subreddit} ({res.model_name}): "
+            f"candidates={res.candidate_messages}, already_cached={res.already_cached}, "
+            f"processed_now={res.processed_now}, failed={res.failed_count}, remaining={remaining} "
+            f"(est. 16GB GPU time: ~{est_min_7b} min on 7B / ~{est_min_14b} min on 14B)"
+        )
+        return 0
+
+    if args.command == "apply-llm":
+        res = apply_llm_extractions_to_tables(args.subreddit, settings, model_name=args.model)
+        print(
+            f"Applied r/{res.subreddit} ({res.model_name}): read {res.extractions_read} LLM records -> "
+            f"wrote {res.dose_events_written} dose events and {res.symptom_mentions_written} symptom/benefit mentions."
+        )
+        return 0
+
     if args.command == "analyze":
         out = generate_report(
             args.subreddit,
@@ -137,6 +215,17 @@ def main(argv: list[str] | None = None) -> int:
             min_dose_users=args.min_dose_users,
         )
         print(f"Comparison report written -> {out}")
+        return 0
+
+    if args.command == "dashboard":
+        out = generate_dashboard_html(
+            args.subreddits,
+            settings,
+            output_path=args.out,
+            min_signal_users=args.min_users,
+            min_dose_users=args.min_dose_users,
+        )
+        print(f"Interactive dashboard written -> {out}")
         return 0
 
     if args.command == "run-pilot":

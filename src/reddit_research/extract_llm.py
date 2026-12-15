@@ -1,0 +1,491 @@
+"""Optional Stage-B structured extractor for local open-weights LLMs (e.g., Qwen on Ollama/vLLM).
+
+Key design guarantees:
+1. STRICT £0 SPEND GUARDRAIL: By default, refuses any endpoint outside localhost
+   (`127.0.0.1`, `localhost`, `::1`) or private LAN IPs (`10.x`, `172.16-31.x`,
+   `192.168.x`, e.g., a home Proxmox server). It will NEVER silently hit a paid
+   cloud API.
+2. TWO-STAGE PRE-FILTER: Only sends messages that already matched a tracked
+   product in Stage A (and optionally only those with a dose or symptom hint),
+   cutting local GPU runtime by 3x-5x.
+3. RESUMABLE CHECKPOINTING: Saves every validated extraction into DuckDB's
+   `llm_extractions` table keyed by `(message_id, subreddit, model_name)`. Stop
+   and restart anytime without repeating work.
+4. SEPARATES INDICATIONS FROM SIDE EFFECTS: Explicitly asks the model to put
+   pre-existing conditions taken *for* a product into `indications`, and ONLY
+   adverse effects *caused by* the product into `side_effects`.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, ValidationError
+
+from .config import Settings
+from .extract_rules import (
+    convert_dose_unit,
+    load_product_catalog,
+    load_symptom_patterns,
+    match_products_with_spans,
+    match_symptoms,
+)
+from .store import connect_db
+
+DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1/chat/completions"
+DEFAULT_QWEN_MODEL = "qwen2.5:14b"
+
+
+class LLMMention(BaseModel):
+    product_raw: str = Field(..., description="Product/peptide/supplement name as written")
+    experience_type: Literal["first_hand", "second_hand", "question", "general"] = "general"
+    dose_value: float | None = Field(default=None, description="Numeric dose taken (null for vial sizes/labs)")
+    dose_unit: Literal["mg", "mcg", "g", "iu", "ml"] | None = None
+    route: Literal["subq", "im", "oral", "sublingual", "nasal", "topical", "iv"] | None = None
+    schedule: str | None = Field(default=None, description="e.g., weekly, twice_weekly, daily, split_dose, cycled")
+    indications: list[str] = Field(
+        default_factory=list,
+        description="Pre-existing conditions/goals the user took this product FOR (NOT side effects)",
+    )
+    side_effects: list[str] = Field(
+        default_factory=list,
+        description="ONLY unwanted adverse symptoms caused BY taking this product",
+    )
+    benefits: list[str] = Field(default_factory=list, description="Positive effects experienced")
+    evidence_quote: str = Field(default="", description="Short verbatim quote supporting extraction")
+
+
+class LLMExtractionPayload(BaseModel):
+    mentions: list[LLMMention] = Field(default_factory=list)
+
+
+@dataclass
+class LLMRunSummary:
+    subreddit: str
+    model_name: str
+    candidate_messages: int
+    already_cached: int
+    processed_now: int
+    failed_count: int
+    elapsed_seconds: float
+
+
+@dataclass
+class LLMApplySummary:
+    subreddit: str
+    model_name: str
+    extractions_read: int
+    dose_events_written: int
+    symptom_mentions_written: int
+
+
+SYSTEM_PROMPT = """You are a meticulous pharmacovigilance data extractor analysing biohacking Reddit messages.
+Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):
+{
+  "mentions": [
+    {
+      "product_raw": "string",
+      "experience_type": "first_hand" | "second_hand" | "question" | "general",
+      "dose_value": number or null,
+      "dose_unit": "mg" | "mcg" | "g" | "iu" | "ml" | null,
+      "route": "subq" | "im" | "oral" | "sublingual" | "nasal" | "topical" | "iv" | null,
+      "schedule": "weekly" | "twice_weekly" | "3x_weekly" | "daily" | "twice_daily" | "split_dose" | "every_other_day" | "5_on_2_off" | "cycled" | "titrating" | null,
+      "indications": ["string"],
+      "side_effects": ["string"],
+      "benefits": ["string"],
+      "evidence_quote": "short verbatim quote"
+    }
+  ]
+}
+
+CRITICAL RULES:
+1. NEVER put vial sizes ("10mg vial"), reconstitution volumes ("2ml bac water"), food weights ("400g chicken"), or bloodwork labs ("LDL 110 mg/dL") into dose_value. Set dose_value to null if no actual taken dose is stated.
+2. NEVER put pre-existing conditions a user took the product FOR (e.g. taking Selank FOR anxiety, taking GHK-Cu FOR hair loss) into side_effects. Put those in `indications` instead!
+3. Put a symptom in `side_effects` ONLY if the message indicates the product CAUSED or worsened that unwanted symptom (and it was NOT negated like "no nausea").
+4. If the comment refers to "it" or "this", use the Parent Context to identify the product.
+5. If no tracked supplement, peptide, hormone, or biohacking protocol is discussed, return {"mentions": []}.
+"""
+
+
+def is_local_or_lan_url(url: str) -> bool:
+    """Return True only if URL points to localhost or an RFC-1918 private LAN host."""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").strip().lower()
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback
+    except ValueError:
+        return host.endswith(".local") or host.endswith(".lan")
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    """Clean accidental markdown fences or <think>...</think> blocks from local models."""
+    text = raw_text.strip()
+    # Strip Qwen3 reasoning tags if thinking mode was left on
+    if "</think>" in text:
+        text = text.split("</think>", 1)[-1].strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    return text
+
+
+def call_local_llm(
+    message_text: str,
+    context_text: str,
+    *,
+    endpoint: str = DEFAULT_LOCAL_ENDPOINT,
+    model_name: str = DEFAULT_QWEN_MODEL,
+    timeout_seconds: int = 90,
+    allow_remote: bool = False,
+) -> LLMExtractionPayload:
+    """Send a single message + short parent context to a local OpenAI-compatible LLM."""
+    if not allow_remote and not is_local_or_lan_url(endpoint):
+        raise ValueError(
+            f"Refusing non-local LLM endpoint {endpoint!r} under £0 external spend policy. "
+            "Use a localhost/LAN Ollama or vLLM server, or pass --allow-remote only with explicit approval."
+        )
+
+    user_prompt = (
+        f"Parent Context (for resolving 'it'/'this' only):\n{context_text[:450] if context_text else '(none)'}\n\n"
+        f"Message to extract from:\n{message_text[:1800]}"
+    )
+
+    body: dict[str, Any] = {
+        "model": model_name,
+        "temperature": 0.0,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    content = data["choices"][0]["message"]["content"]
+    cleaned = _strip_json_fences(content)
+    parsed = json.loads(cleaned)
+    return LLMExtractionPayload.model_validate(parsed)
+
+
+def get_candidate_messages(
+    subreddit: str,
+    settings: Settings,
+    *,
+    model_name: str,
+    symptoms_or_doses_only: bool = True,
+    max_stack_size: int = 5,
+    limit: int | None = None,
+) -> tuple[int, int, list[tuple[str, str, str]]]:
+    """Select Stage-A pre-filtered messages not yet processed by `model_name`.
+
+    Returns (total_candidates, already_cached, pending_rows[(message_id, text, context_text)]).
+    """
+    sub_clean = subreddit.strip().lower().removeprefix("r/")
+    conn = connect_db(settings)
+    try:
+        if symptoms_or_doses_only:
+            filter_sql = """
+                AND (
+                    pm.message_id IN (SELECT message_id FROM symptom_mentions WHERE subreddit = ?)
+                    OR pm.message_id IN (SELECT message_id FROM dose_events WHERE subreddit = ?)
+                )
+            """
+            params_base: list[Any] = [sub_clean, max_stack_size, sub_clean, sub_clean]
+        else:
+            filter_sql = ""
+            params_base = [sub_clean, max_stack_size]
+
+        total_candidates = conn.execute(
+            f"""
+            SELECT count(DISTINCT pm.message_id)
+            FROM product_mentions pm
+            WHERE pm.subreddit = ? AND pm.stack_size <= ? {filter_sql}
+            """,
+            params_base,
+        ).fetchone()[0]
+
+        already_cached = conn.execute(
+            f"""
+            SELECT count(DISTINCT pm.message_id)
+            FROM product_mentions pm
+            JOIN llm_extractions le
+                ON le.message_id = pm.message_id
+                AND le.subreddit = pm.subreddit
+                AND le.model_name = ?
+            WHERE pm.subreddit = ? AND pm.stack_size <= ? {filter_sql}
+            """,
+            [model_name, *params_base],
+        ).fetchone()[0]
+
+        limit_sql = f"LIMIT {int(limit)}" if limit is not None else ""
+        pending = conn.execute(
+            f"""
+            SELECT DISTINCT m.message_id, m.text, m.context_text
+            FROM messages_with_context m
+            JOIN product_mentions pm
+                ON pm.message_id = m.message_id AND pm.subreddit = m.subreddit
+            LEFT JOIN llm_extractions le
+                ON le.message_id = m.message_id
+                AND le.subreddit = m.subreddit
+                AND le.model_name = ?
+            WHERE pm.subreddit = ?
+              AND pm.stack_size <= ?
+              AND le.message_id IS NULL
+              {filter_sql}
+            ORDER BY m.created_utc DESC
+            {limit_sql}
+            """,
+            [model_name, *params_base],
+        ).fetchall()
+    finally:
+        conn.close()
+
+    return int(total_candidates), int(already_cached), [(r[0], r[1], r[2]) for r in pending]
+
+
+def run_local_llm_extraction(
+    subreddit: str,
+    settings: Settings,
+    *,
+    endpoint: str = DEFAULT_LOCAL_ENDPOINT,
+    model_name: str = DEFAULT_QWEN_MODEL,
+    symptoms_or_doses_only: bool = True,
+    limit: int | None = None,
+    dry_run: bool = False,
+    allow_remote: bool = False,
+) -> LLMRunSummary:
+    """Run resumable local LLM extraction over pre-filtered candidate messages."""
+    sub_clean = subreddit.strip().lower().removeprefix("r/")
+    if not dry_run and not allow_remote and not is_local_or_lan_url(endpoint):
+        raise ValueError(
+            f"Refusing non-local endpoint {endpoint!r}. Local/LAN endpoints only under £0 spend policy."
+        )
+
+    total_candidates, already_cached, pending = get_candidate_messages(
+        sub_clean,
+        settings,
+        model_name=model_name,
+        symptoms_or_doses_only=symptoms_or_doses_only,
+        limit=limit,
+    )
+    if dry_run:
+        return LLMRunSummary(
+            subreddit=sub_clean,
+            model_name=model_name,
+            candidate_messages=total_candidates,
+            already_cached=already_cached,
+            processed_now=0,
+            failed_count=0,
+            elapsed_seconds=0.0,
+        )
+
+    started = time.monotonic()
+    processed = 0
+    failed = 0
+    conn = connect_db(settings)
+    try:
+        for msg_id, text, context_text in pending:
+            try:
+                payload = call_local_llm(
+                    text,
+                    context_text,
+                    endpoint=endpoint,
+                    model_name=model_name,
+                    allow_remote=allow_remote,
+                )
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO llm_extractions
+                    (message_id, subreddit, model_name, extracted_json, processed_utc)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    [msg_id, sub_clean, model_name, payload.model_dump_json(), int(time.time())],
+                )
+                processed += 1
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValidationError, KeyError):
+                failed += 1
+    finally:
+        conn.close()
+
+    return LLMRunSummary(
+        subreddit=sub_clean,
+        model_name=model_name,
+        candidate_messages=total_candidates,
+        already_cached=already_cached,
+        processed_now=processed,
+        failed_count=failed,
+        elapsed_seconds=round(time.monotonic() - started, 2),
+    )
+
+
+def apply_llm_extractions_to_tables(
+    subreddit: str,
+    settings: Settings,
+    *,
+    model_name: str = DEFAULT_QWEN_MODEL,
+) -> LLMApplySummary:
+    """Replace rule-based dose_events & symptom_mentions for LLM-processed messages with Qwen's validated outputs.
+
+    Only maps true `side_effects` (NEVER `indications`), eliminating multi-sentence
+    confounding-by-indication while keeping the exact same downstream analytics & dashboard.
+    """
+    sub_clean = subreddit.strip().lower().removeprefix("r/")
+    product_patterns, meta_map = load_product_catalog(settings.config_dir / "products.yaml")
+    symptom_patterns = load_symptom_patterns(settings.config_dir / "symptoms.yaml")
+
+    conn = connect_db(settings)
+    dose_rows: list[tuple[Any, ...]] = []
+    sym_rows: list[tuple[Any, ...]] = []
+    try:
+        rows = conn.execute(
+            """
+            SELECT le.message_id, m.message_type, m.author_hash, m.created_utc, le.extracted_json
+            FROM llm_extractions le
+            JOIN messages_with_context m
+                ON m.message_id = le.message_id AND m.subreddit = le.subreddit
+            WHERE le.subreddit = ? AND le.model_name = ?
+            """,
+            [sub_clean, model_name],
+        ).fetchall()
+
+        processed_ids = [r[0] for r in rows]
+        for msg_id, msg_type, author_hash, created_utc, raw_json in rows:
+            payload = LLMExtractionPayload.model_validate_json(raw_json)
+            for mention in payload.mentions:
+                matched_prods, _ = match_products_with_spans(mention.product_raw, product_patterns)
+                if not matched_prods:
+                    continue
+                compound = matched_prods[0][0]
+                meta = meta_map.get(compound)
+
+                # Normalise and validate dose
+                if mention.dose_value is not None and mention.dose_value > 0 and mention.dose_unit:
+                    converted = convert_dose_unit(
+                        mention.dose_value, mention.dose_unit, meta.dose_unit if meta else None
+                    )
+                    if converted is not None:
+                        val, unit = converted
+                        in_range = True
+                        if meta and meta.plausible_min is not None and val < meta.plausible_min:
+                            in_range = False
+                        if meta and meta.plausible_max is not None and val > meta.plausible_max:
+                            in_range = False
+                        if in_range:
+                            dose_rows.append(
+                                (
+                                    msg_id,
+                                    sub_clean,
+                                    author_hash,
+                                    created_utc,
+                                    compound,
+                                    round(val, 4),
+                                    unit,
+                                    f"{mention.dose_value} {mention.dose_unit}",
+                                    f"llm:{model_name}",
+                                    mention.experience_type,
+                                )
+                            )
+
+                # Map ONLY true side_effects (indications are intentionally excluded!)
+                for se_phrase in mention.side_effects:
+                    matched_syms = match_symptoms(se_phrase, symptom_patterns)
+                    for sym, pol, _, alias in matched_syms:
+                        if pol == "side_effect":
+                            sym_rows.append(
+                                (
+                                    msg_id,
+                                    msg_type,
+                                    sub_clean,
+                                    author_hash,
+                                    created_utc,
+                                    sym,
+                                    "side_effect",
+                                    False,
+                                    f"llm:{alias}",
+                                    mention.experience_type,
+                                )
+                            )
+
+                for ben_phrase in mention.benefits:
+                    matched_bens = match_symptoms(ben_phrase, symptom_patterns)
+                    for sym, pol, _, alias in matched_bens:
+                        if pol == "benefit":
+                            sym_rows.append(
+                                (
+                                    msg_id,
+                                    msg_type,
+                                    sub_clean,
+                                    author_hash,
+                                    created_utc,
+                                    sym,
+                                    "benefit",
+                                    False,
+                                    f"llm:{alias}",
+                                    mention.experience_type,
+                                )
+                            )
+
+        if processed_ids:
+            placeholders = ",".join("?" for _ in processed_ids)
+            conn.execute(
+                f"DELETE FROM dose_events WHERE subreddit = ? AND message_id IN ({placeholders})",
+                [sub_clean, *processed_ids],
+            )
+            conn.execute(
+                f"DELETE FROM symptom_mentions WHERE subreddit = ? AND message_id IN ({placeholders})",
+                [sub_clean, *processed_ids],
+            )
+
+        if dose_rows:
+            conn.executemany(
+                """
+                INSERT INTO dose_events (
+                    message_id, subreddit, author_hash, created_utc,
+                    compound, dose_value, dose_unit, raw_dose, attribution, experience_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                dose_rows,
+            )
+
+        if sym_rows:
+            conn.executemany(
+                """
+                INSERT INTO symptom_mentions (
+                    message_id, message_type, subreddit, author_hash, created_utc,
+                    symptom, polarity, negated, matched_alias, experience_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                sym_rows,
+            )
+    finally:
+        conn.close()
+
+    return LLMApplySummary(
+        subreddit=sub_clean,
+        model_name=model_name,
+        extractions_read=len(rows),
+        dose_events_written=len(dose_rows),
+        symptom_mentions_written=len(sym_rows),
+    )
