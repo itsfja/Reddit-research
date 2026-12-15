@@ -1,0 +1,234 @@
+# Starter Biohacking Product Lexicon (Editable!)
+# ---------------------------------------------------------------------------
+# How this file works (in plain English):
+# - Each entry defines a canonical `compound` (the base ingredient or tool).
+# - Optional `forms` capture specific chemical salts/variants that behave
+#   differently (for example, magnesium glycinate vs. magnesium oxide).
+# - `aliases` are matched case-insensitively on whole-word boundaries.
+# - Add, edit, or remove entries freely and re-run `reddit-research extract`.
+# ---------------------------------------------------------------------------
+
+products:
+  - compound: magnesium
+    category: mineral
+    aliases: ["magnesium", "mag supplement"]
+    forms:
+      magnesium_glycinate: ["magnesium glycinate", "magnesium bisglycinate", "mag glycinate", "mag gly", "mg glycinate"]
+      magnesium_threonate: ["magnesium l-threonate", "magnesium threonate", "mag threonate", "magtein", "l-threonate"]
+      magnesium_citrate: ["magnesium citrate", "mag citrate"]
+      magnesium_oxide: ["magnesium oxide", "mag oxide"]
+      magnesium_malate: ["magnesium malate", "mag malate"]
+      magnesium_taurate: ["magnesium taurate", "mag taurate"]
+
+  - compound: ashwagandha
+    category: adaptogen
+    aliases: ["ashwagandha", "ashwaganda", "ashwa"]
+    forms:
+      ksm66: ["ksm-66", "ksm 66", "ksm66"]
+      sensoril: ["sensoril"]
+      shoden: ["shoden"]
+
+  - compound: creatine
+    category: amino_acid_derivative
+    aliases: ["creatine"]
+    forms:
+      creatine_monohydrate: ["creatine monohydrate", "creapure"]
+      creatine_hcl: ["creatine hcl"]
+
+  - compound: vitamin_d
+    category: vitamin
+    aliases: ["vitamin d", "vitamin d3", "vit d", "vit d3", "cholecalciferol"]
+    forms:
+      vitamin_d3: ["vitamin d3", "vit d3", "cholecalciferol"]
+
+  - compound: vitamin_k2
+    category: vitamin
+    aliases: ["vitamin k2", "vit k2", "k2 mk7", "mk-7", "mk7", "menaquinone"]
+
+  - compound: omega_3
+    category: fatty_acid
+    aliases: ["omega 3", "omega-3", "fish oil", "krill oil", "epa/dha", "cod liver oil"]
+
+  - compound: l_theanine
+    category: amino_acid
+    aliases: ["l-theanine", "l theanine", "theanine", "suntheanine"]
+
+  - compound: caffeine
+    category: stimulant
+    aliases: ["caffeine", "coffee", "espresso", "matcha", "yerba mate"]
+
+  - compound: melatonin
+    category: hormone
+    aliases: ["melatonin"]
+
+  - compound: nac
+    category: amino_acid_derivative
+    aliases: ["n-acetyl cysteine", "n-acetylcysteine", "n acetyl cysteine", "nac"]
+
+  - compound: glycine
+    category: amino_acid
+    aliases: ["glycine"]
+
+  - compound: taurine
+    category: amino_acid
+    aliases: ["taurine"]
+
+  - compound: zinc
+    category: mineral
+    aliases: ["zinc", "zinc picolinate", "zinc glycinate", "zinc bisglycinate", "zinc carnosine"]
+    forms:
+      zinc_picolinate: ["zinc picolinate"]
+      zinc_glycinate: ["zinc glycinate", "zinc bisglycinate"]
+      zinc_carnosine: ["zinc carnosine"]
+
+  - compound: copper
+    category: mineral
+    aliases: ["copper", "copper bisglycinate", "copper glycinate"]
+
+  - compound: iron
+    category: mineral
+    aliases: ["iron supplement", "iron bisglycinate", "ferrous sulfate", "ferrous bisglycinate", "heme iron"]
+
+  - compound: vitamin_b12
+    category: vitamin
+    aliases: ["vitamin b12", "vit b12", "b12", "methylcobalamin", "cyanocobalamin", "hydroxocobalamin"]
+
+  - compound: folate
+    category: vitamin
+    aliases: ["methylfolate", "l-methylfolate", "5-mthf", "folic acid", "folate"]
+
+  - compound: niacin
+    category: vitamin
+    aliases: ["niacin", "nicotinic acid", "vitamin b3", "niacinamide", "nicotinamide"]
+
+  - compound: nad_precursors
+    category: longevity
+    aliases: ["nmn", "nicotinamide mononucleotide", "nicotinamide riboside", "tru niagen", "nad+", "nad iv", "nad injection"]
+    forms:
+      nmn: ["nmn", "nicotinamide mononucleotide"]
+      nr: ["nicotinamide riboside", "tru niagen"]
+      nad_direct: ["nad+", "nad iv", "nad injection"]
+
+  - compound: lions_mane
+    category: mushroom
+    aliases: ["lion's mane", "lions mane", "hericium erinaceus"]
+
+  - compound: cordyceps
+    category: mushroom
+    aliases: ["cordyceps"]
+
+  - compound: reishi
+    category: mushroom
+    aliases: ["reishi", "ganoderma"]
+
+  - compound: rhodiola
+    category: adaptogen
+    aliases: ["rhodiola", "rhodiola rosea"]
+
+  - compound: bacopa
+    category: nootropic
+    aliases: ["bacopa", "bacopa monnieri", "synapsa", "bacognize"]
+
+  - compound: alpha_gpc
+    category: nootropic
+    aliases: ["alpha-gpc", "alpha gpc", "alphagpc"]
+
+  - compound: cdp_choline
+    category: nootropic
+    aliases: ["cdp-choline", "cdp choline", "citicoline", "cognizin"]
+
+  - compound: modafinil
+    category: nootropic
+    aliases: ["modafinil", "armodafinil", "provigil", "nuvigil", "moda"]
+
+  - compound: methylene_blue
+    category: biohacking_compound
+    aliases: ["methylene blue"]
+
+  - compound: berberine
+    category: metabolic
+    aliases: ["berberine", "dihydroberberine"]
+
+  - compound: metformin
+    category: prescription
+    aliases: ["metformin"]
+
+  - compound: rapamycin
+    category: longevity
+    aliases: ["rapamycin", "sirolimus"]
+
+  - compound: coq10
+    category: antioxidant
+    aliases: ["coq10", "co-q10", "ubiquinol", "ubiquinone"]
+
+  - compound: curcumin
+    category: botanical
+    aliases: ["curcumin", "turmeric", "longvida", "meriva", "theracurmin"]
+
+  - compound: resveratrol
+    category: longevity
+    aliases: ["resveratrol", "trans-resveratrol"]
+
+  - compound: quercetin
+    category: flavonoid
+    aliases: ["quercetin"]
+
+  - compound: apigenin
+    category: flavonoid
+    aliases: ["apigenin"]
+
+  - compound: tongkat_ali
+    category: botanical
+    aliases: ["tongkat ali", "longjack", "eurycoma longifolia"]
+
+  - compound: fadogia_agrestis
+    category: botanical
+    aliases: ["fadogia", "fadogia agrestis"]
+
+  - compound: boron
+    category: mineral
+    aliases: ["boron", "boron glycinate"]
+
+  - compound: collagen
+    category: protein
+    aliases: ["collagen", "collagen peptides"]
+
+  - compound: bpc_157
+    category: peptide
+    aliases: ["bpc-157", "bpc 157", "bpc157"]
+
+  - compound: tb_500
+    category: peptide
+    aliases: ["tb-500", "tb 500", "tb500", "thymosin beta-4"]
+
+  - compound: semaglutide
+    category: peptide_glp1
+    aliases: ["semaglutide", "ozempic", "wegovy"]
+
+  - compound: tirzepatide
+    category: peptide_glp1
+    aliases: ["tirzepatide", "mounjaro", "zepbound"]
+
+  - compound: retatrutide
+    category: peptide_glp1
+    aliases: ["retatrutide", "reta"]
+
+  - compound: red_light_therapy
+    category: device
+    aliases: ["red light therapy", "red light panel", "photobiomodulation", "rlt", "near infrared"]
+
+  - compound: sauna
+    category: protocol
+    aliases: ["sauna", "infrared sauna"]
+
+  - compound: cold_plunge
+    category: protocol
+    aliases: ["cold plunge", "ice bath", "cold shower", "cold exposure"]
+
+  - compound: cgm
+    category: device
+    aliases: ["continuous glucose monitor", "cgm", "freestyle libre", "dexcom", "stelo"]
+
+  - compound: electrolytes
+    category: mineral
+    aliases: ["electrolytes", "lmnt", "electrolyte powder"]

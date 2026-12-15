@@ -1,0 +1,92 @@
+# Starter Side-Effect & Outcome Lexicon (Editable!)
+# ---------------------------------------------------------------------------
+# How this file works (in plain English):
+# - `polarity: side_effect` marks unwanted symptoms (used for side-effect ROR).
+# - `polarity: benefit` marks positive perceived effects (useful for contrast).
+# - `aliases` are matched case-insensitively on whole-word boundaries.
+# - The rule engine also checks for nearby negations (e.g., "no insomnia",
+#   "didn't cause anxiety", "without side effects") and marks `negated: true`.
+# ---------------------------------------------------------------------------
+
+symptoms:
+  # --- Side Effects ---
+  - symptom: insomnia
+    polarity: side_effect
+    aliases: ["insomnia", "couldn't sleep", "cant sleep", "can't sleep", "trouble sleeping", "kept me awake", "wired at night", "waking up at 3am", "sleep disruption", "ruined my sleep", "wrecked my sleep"]
+
+  - symptom: vivid_dreams
+    polarity: side_effect
+    aliases: ["vivid dreams", "nightmares", "crazy dreams", "intense dreams", "weird dreams", "lucid dreams"]
+
+  - symptom: fatigue_grogginess
+    polarity: side_effect
+    aliases: ["groggy", "grogginess", "drowsy", "drowsiness", "lethargic", "lethargy", "extreme fatigue", "made me tired", "exhausted", "hangover feeling"]
+
+  - symptom: anxiety_jitters
+    polarity: side_effect
+    aliases: ["anxiety", "anxious", "jittery", "jitters", "panic attack", "on edge", "restless", "restlessness", "wired", "agitated", "agitation", "irritable", "irritability"]
+
+  - symptom: anhedonia_blunting
+    polarity: side_effect
+    aliases: ["anhedonia", "emotionally flat", "emotional blunting", "emotionally numb", "numbness", "apathy", "apathetic", "no motivation", "lost motivation", "depressed", "depression", "low mood"]
+
+  - symptom: brain_fog
+    polarity: side_effect
+    aliases: ["brain fog", "foggy", "spacey", "cognitive dulling", "hard to focus", "cloudy head"]
+
+  - symptom: headache
+    polarity: side_effect
+    aliases: ["headache", "headaches", "migraine", "migraines"]
+
+  - symptom: gi_upset
+    polarity: side_effect
+    aliases: ["nausea", "nauseous", "stomach upset", "upset stomach", "stomach ache", "stomach pain", "diarrhea", "diarrhoea", "loose stools", "bloating", "bloated", "acid reflux", "heartburn", "gi issues", "gi distress", "constipation", "cramping"]
+
+  - symptom: heart_palpitations
+    polarity: side_effect
+    aliases: ["palpitations", "racing heart", "heart racing", "elevated heart rate", "high heart rate", "tachycardia", "pounding heart"]
+
+  - symptom: flushing_rash
+    polarity: side_effect
+    aliases: ["flushing", "niacin flush", "skin rash", "rash", "hives", "itchy skin", "itching", "acne", "breakouts"]
+
+  - symptom: dizziness
+    polarity: side_effect
+    aliases: ["dizzy", "dizziness", "lightheaded", "lightheadedness", "vertigo"]
+
+  - symptom: libido_loss
+    polarity: side_effect
+    aliases: ["low libido", "killed my libido", "no libido", "erectile dysfunction", "loss of libido", "tanked my libido"]
+
+  - symptom: hair_loss
+    polarity: side_effect
+    aliases: ["hair loss", "hair thinning", "shedding hair", "losing hair"]
+
+  - symptom: blood_pressure_change
+    polarity: side_effect
+    aliases: ["high blood pressure", "low blood pressure", "blood pressure spike", "bp spike"]
+
+  - symptom: liver_kidney_markers
+    polarity: side_effect
+    aliases: ["elevated liver enzymes", "alt spike", "ast spike", "liver toxicity", "kidney pain", "high creatinine"]
+
+  # --- Perceived Benefits ---
+  - symptom: better_sleep
+    polarity: benefit
+    aliases: ["better sleep", "deep sleep", "slept like a baby", "improved sleep", "sleep quality improved", "fall asleep faster"]
+
+  - symptom: better_focus
+    polarity: benefit
+    aliases: ["better focus", "laser focus", "mental clarity", "sharper", "improved focus", "clear headed"]
+
+  - symptom: more_energy
+    polarity: benefit
+    aliases: ["more energy", "energy boost", "sustained energy", "clean energy", "less fatigue"]
+
+  - symptom: calmer_mood
+    polarity: benefit
+    aliases: ["felt calmer", "less anxious", "reduced anxiety", "calm focus", "relaxed", "better mood", "mood boost"]
+
+  - symptom: better_recovery
+    polarity: benefit
+    aliases: ["faster recovery", "less soreness", "muscle recovery", "joint pain gone", "reduced inflammation"]
