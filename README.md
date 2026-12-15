@@ -32,6 +32,8 @@ If you are new to data pipelines, Reddit archives, or statistics, read these in 
    Key choices waiting for your input (e.g., `r/biohacking` vs `r/Biohackers`, pilot size, rule-based vs AI extraction).
 5. **[05 — Academic & Commercial Data Reservoirs + Costs](docs/05-data-sources-and-costs.md)**  
    What free archives are still alive in Dec 2026, what happened to Academic Torrents, and real commercial pricing (Reddit API, Brandwatch, Bright Data, Apify).
+6. **[06 — Dosage Consensus & Convergence Guide](docs/06-dosage-consensus-guide.md)**  
+   How we filter out vial sizes & food weights, normalise units, measure whether users agree on a dose, and track convergence over time.
 
 ---
 

@@ -33,15 +33,16 @@ class FetchResult:
 
 def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
     """Fetch JSON from Arctic Shift with polite retry + exponential backoff."""
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": settings.user_agent,
-            "Accept": "application/json",
-        },
-    )
     last_err: Exception | None = None
+    current_url = url
     for attempt in range(settings.max_retries):
+        req = urllib.request.Request(
+            current_url,
+            headers={
+                "User-Agent": settings.user_agent,
+                "Accept": "application/json",
+            },
+        )
         try:
             with urllib.request.urlopen(req, timeout=settings.request_timeout_seconds) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -49,15 +50,18 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
             last_err = err
             # 422 (Arctic Shift timeout/slow down), 429 (rate limit), 5xx (transient)
             if err.code in {422, 429, 500, 502, 503, 504}:
-                wait = settings.request_delay_seconds * (2 ** (attempt + 1))
+                # On repeated 422 timeouts, halve page size to lighten server query load
+                if err.code == 422 and attempt >= 1 and "limit=100" in current_url:
+                    current_url = current_url.replace("limit=100", "limit=50")
+                wait = min(35.0, 3.0 * (2**attempt))
                 time.sleep(wait)
                 continue
             raise
         except (urllib.error.URLError, TimeoutError) as err:
             last_err = err
-            wait = settings.request_delay_seconds * (2 ** (attempt + 1))
+            wait = min(35.0, 3.0 * (2**attempt))
             time.sleep(wait)
-    raise RuntimeError(f"Failed to fetch {url} after {settings.max_retries} attempts: {last_err}")
+    raise RuntimeError(f"Failed to fetch {current_url} after {settings.max_retries} attempts: {last_err}")
 
 
 def _sanitize_post(raw: dict[str, Any], subreddit: str, salt: str) -> dict[str, Any]:
@@ -184,9 +188,10 @@ def fetch_kind(
                 if max_items is not None and fetched >= max_items:
                     break
 
+            fh.flush()
             if added_this_page == 0 or page_oldest is None:
                 break
-            if len(items) < limit:
+            if len(items) < min(limit, 50):
                 # Reached the end of available data for this time range
                 break
 
@@ -219,6 +224,7 @@ def fetch_subreddit(
     before_utc: int | None = None,
     max_posts: int | None = 200,
     max_comments: int | None = 1000,
+    append: bool = False,
 ) -> tuple[FetchResult, FetchResult]:
     """Fetch both posts and comments for a subreddit."""
     computed_after = after_utc
@@ -233,6 +239,7 @@ def fetch_subreddit(
         after_utc=computed_after,
         before_utc=before_utc,
         max_items=max_posts,
+        append=append,
     )
     comments_res = fetch_kind(
         subreddit,
@@ -241,5 +248,6 @@ def fetch_subreddit(
         after_utc=computed_after,
         before_utc=before_utc,
         max_items=max_comments,
+        append=append,
     )
     return posts_res, comments_res

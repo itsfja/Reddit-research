@@ -1,26 +1,76 @@
-# Starter Side-Effect & Outcome Lexicon (Editable!)
+# Comprehensive Side-Effect & Outcome Lexicon (Peptides + Supplements)
 # ---------------------------------------------------------------------------
-# How this file works (in plain English):
-# - `polarity: side_effect` marks unwanted symptoms (used for side-effect ROR).
-# - `polarity: benefit` marks positive perceived effects (useful for contrast).
+# How this file works (plain English):
+# - `polarity: side_effect` marks unwanted symptoms (used for ROR signals).
+# - `polarity: benefit` marks perceived positive outcomes (context/balance).
 # - `aliases` are matched case-insensitively on whole-word boundaries.
-# - The rule engine also checks for nearby negations (e.g., "no insomnia",
-#   "didn't cause anxiety", "without side effects") and marks `negated: true`.
+# - Nearby negation phrases ("no nausea", "zero side effects", "fixed my
+#   insomnia") automatically flag `negated: true` so they are excluded from
+#   side-effect counts.
 # ---------------------------------------------------------------------------
 
 symptoms:
-  # --- Side Effects ---
+  # =========================================================================
+  # PEPTIDE / GLP-1 & SYSTEMIC SIDE EFFECTS
+  # =========================================================================
+  - symptom: skin_sensitivity_allodynia
+    polarity: side_effect
+    aliases: ["allodynia", "skin sensitivity", "sensitive skin", "sunburn feeling", "skin feels like a sunburn", "skin hurts to touch", "hyperesthesia", "tingling skin"]
+
+  - symptom: injection_site_reaction
+    polarity: side_effect
+    aliases: ["injection site reaction", "injection site", "isr", "pip", "post injection pain", "stings", "stinging", "burns when injecting", "welt", "red bump", "lump at injection", "bruising at injection", "spicy"]
+
+  - symptom: sulfur_burps
+    polarity: side_effect
+    aliases: ["sulfur burps", "sulphur burps", "egg burps", "rotten egg burps", "burping"]
+
+  - symptom: nausea_vomiting
+    polarity: side_effect
+    aliases: ["nausea", "nauseous", "nauseated", "vomiting", "threw up", "throwing up", "queasy", "felt sick", "made me sick"]
+
+  - symptom: constipation
+    polarity: side_effect
+    aliases: ["constipation", "constipated", "backed up", "cant poop", "can't poop"]
+
+  - symptom: diarrhea_gi_upset
+    polarity: side_effect
+    aliases: ["diarrhea", "diarrhoea", "loose stools", "stomach upset", "upset stomach", "stomach ache", "stomach pain", "stomach cramps", "cramping", "bloating", "bloated", "gi issues", "gi distress", "gi side effects", "gut issues"]
+
+  - symptom: acid_reflux
+    polarity: side_effect
+    aliases: ["acid reflux", "heartburn", "gerd", "indigestion", "delayed gastric emptying", "gastroparesis"]
+
+  - symptom: food_aversion_too_suppressed
+    polarity: side_effect
+    aliases: ["food aversion", "cant eat", "can't eat", "force myself to eat", "zero appetite", "no appetite at all", "struggling to eat"]
+
+  - symptom: elevated_heart_rate
+    polarity: side_effect
+    aliases: ["elevated heart rate", "high heart rate", "higher rhr", "rhr spike", "resting heart rate", "heart rate went up", "heart rate increased", "palpitations", "racing heart", "heart racing", "tachycardia", "pounding heart"]
+
+  - symptom: hypoglycemia_low_sugar
+    polarity: side_effect
+    aliases: ["hypoglycemia", "hypoglycemic", "low blood sugar", "blood sugar drop", "blood sugar crash", "shaky from low sugar"]
+
+  - symptom: water_retention_edema
+    polarity: side_effect
+    aliases: ["water retention", "retaining water", "edema", "swollen hands", "swollen ankles", "carpal tunnel", "numb fingers", "tingling hands", "puffy face"]
+
+  # =========================================================================
+  # SLEEP, MOOD & NEUROLOGICAL SIDE EFFECTS
+  # =========================================================================
   - symptom: insomnia
     polarity: side_effect
-    aliases: ["insomnia", "couldn't sleep", "cant sleep", "can't sleep", "trouble sleeping", "kept me awake", "wired at night", "waking up at 3am", "sleep disruption", "ruined my sleep", "wrecked my sleep"]
+    aliases: ["insomnia", "couldn't sleep", "couldnt sleep", "cant sleep", "can't sleep", "trouble sleeping", "kept me awake", "wired at night", "waking up at 3am", "sleep disruption", "ruined my sleep", "wrecked my sleep", "poor sleep", "bad sleep"]
 
   - symptom: vivid_dreams
     polarity: side_effect
     aliases: ["vivid dreams", "nightmares", "crazy dreams", "intense dreams", "weird dreams", "lucid dreams"]
 
-  - symptom: fatigue_grogginess
+  - symptom: fatigue_lethargy
     polarity: side_effect
-    aliases: ["groggy", "grogginess", "drowsy", "drowsiness", "lethargic", "lethargy", "extreme fatigue", "made me tired", "exhausted", "hangover feeling"]
+    aliases: ["fatigue", "fatigued", "exhausted", "exhaustion", "groggy", "grogginess", "drowsy", "drowsiness", "lethargic", "lethargy", "made me tired", "so tired", "wiped out", "sluggish", "hangover feeling", "low energy"]
 
   - symptom: anxiety_jitters
     polarity: side_effect
@@ -28,7 +78,7 @@ symptoms:
 
   - symptom: anhedonia_blunting
     polarity: side_effect
-    aliases: ["anhedonia", "emotionally flat", "emotional blunting", "emotionally numb", "numbness", "apathy", "apathetic", "no motivation", "lost motivation", "depressed", "depression", "low mood"]
+    aliases: ["anhedonia", "emotionally flat", "emotional blunting", "emotionally numb", "numbness", "apathy", "apathetic", "no motivation", "lost motivation", "depressed", "depression", "low mood", "mood tanked"]
 
   - symptom: brain_fog
     polarity: side_effect
@@ -38,21 +88,16 @@ symptoms:
     polarity: side_effect
     aliases: ["headache", "headaches", "migraine", "migraines"]
 
-  - symptom: gi_upset
-    polarity: side_effect
-    aliases: ["nausea", "nauseous", "stomach upset", "upset stomach", "stomach ache", "stomach pain", "diarrhea", "diarrhoea", "loose stools", "bloating", "bloated", "acid reflux", "heartburn", "gi issues", "gi distress", "constipation", "cramping"]
-
-  - symptom: heart_palpitations
-    polarity: side_effect
-    aliases: ["palpitations", "racing heart", "heart racing", "elevated heart rate", "high heart rate", "tachycardia", "pounding heart"]
-
-  - symptom: flushing_rash
-    polarity: side_effect
-    aliases: ["flushing", "niacin flush", "skin rash", "rash", "hives", "itchy skin", "itching", "acne", "breakouts"]
-
   - symptom: dizziness
     polarity: side_effect
-    aliases: ["dizzy", "dizziness", "lightheaded", "lightheadedness", "vertigo"]
+    aliases: ["dizzy", "dizziness", "lightheaded", "lightheadedness", "vertigo", "orthostatic"]
+
+  # =========================================================================
+  # DERMATOLOGICAL, HORMONAL, MUSCULOSKELETAL & LAB SIDE EFFECTS
+  # =========================================================================
+  - symptom: flushing_rash
+    polarity: side_effect
+    aliases: ["flushing", "flushed", "niacin flush", "skin rash", "rash", "hives", "itchy skin", "itching", "acne", "breakouts"]
 
   - symptom: libido_loss
     polarity: side_effect
@@ -60,20 +105,46 @@ symptoms:
 
   - symptom: hair_loss
     polarity: side_effect
-    aliases: ["hair loss", "hair thinning", "shedding hair", "losing hair"]
+    aliases: ["hair loss", "hair thinning", "shedding hair", "losing hair", "hair shedding"]
+
+  - symptom: muscle_loss
+    polarity: side_effect
+    aliases: ["muscle loss", "losing muscle", "lost muscle", "lean mass loss"]
+
+  - symptom: joint_muscle_pain
+    polarity: side_effect
+    aliases: ["joint pain", "joint stiffness", "aching joints", "muscle cramps", "body aches"]
 
   - symptom: blood_pressure_change
     polarity: side_effect
-    aliases: ["high blood pressure", "low blood pressure", "blood pressure spike", "bp spike"]
+    aliases: ["high blood pressure", "low blood pressure", "blood pressure spike", "bp spike", "hypertension"]
 
   - symptom: liver_kidney_markers
     polarity: side_effect
     aliases: ["elevated liver enzymes", "alt spike", "ast spike", "liver toxicity", "kidney pain", "high creatinine"]
 
-  # --- Perceived Benefits ---
+  - symptom: cold_chills
+    polarity: side_effect
+    aliases: ["freezing cold", "always cold", "chills", "cold hands", "cold feet"]
+
+  # =========================================================================
+  # PERCEIVED BENEFITS / GOALS ACHIEVED
+  # =========================================================================
+  - symptom: weight_fat_loss
+    polarity: benefit
+    aliases: ["weight loss", "fat loss", "lost weight", "losing weight", "dropped lbs", "down lbs", "shredded", "leaned out"]
+
+  - symptom: food_noise_reduction
+    polarity: benefit
+    aliases: ["food noise", "appetite suppression", "less hungry", "no cravings", "cravings gone", "stopped snacking"]
+
+  - symptom: injury_healing_recovery
+    polarity: benefit
+    aliases: ["faster recovery", "less soreness", "muscle recovery", "joint pain gone", "reduced inflammation", "healed my", "tendon healed", "shoulder healed", "knee healed", "pain gone"]
+
   - symptom: better_sleep
     polarity: benefit
-    aliases: ["better sleep", "deep sleep", "slept like a baby", "improved sleep", "sleep quality improved", "fall asleep faster"]
+    aliases: ["better sleep", "deep sleep", "slept like a baby", "improved sleep", "sleep quality improved", "fall asleep faster", "sleep score"]
 
   - symptom: better_focus
     polarity: benefit
@@ -81,12 +152,12 @@ symptoms:
 
   - symptom: more_energy
     polarity: benefit
-    aliases: ["more energy", "energy boost", "sustained energy", "clean energy", "less fatigue"]
+    aliases: ["more energy", "energy boost", "sustained energy", "clean energy", "less fatigue", "felt energized"]
 
   - symptom: calmer_mood
     polarity: benefit
     aliases: ["felt calmer", "less anxious", "reduced anxiety", "calm focus", "relaxed", "better mood", "mood boost"]
 
-  - symptom: better_recovery
+  - symptom: skin_hair_improvement
     polarity: benefit
-    aliases: ["faster recovery", "less soreness", "muscle recovery", "joint pain gone", "reduced inflammation"]
+    aliases: ["better skin", "glowing skin", "skin looks", "hair growth", "thicker hair", "skin elasticity"]
