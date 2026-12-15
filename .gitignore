@@ -1,0 +1,27 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & environment files (never commit API keys!)
+.env
+.env.*
+
+# Raw and processed Reddit data (keep local; never commit raw user posts to GitHub)
+data/raw/
+data/db/
+*.duckdb
+*.duckdb.wal
+*.jsonl
+*.jsonl.gz
+*.parquet
+
+# OS clutter
+.DS_Store
+Thumbs.db

@@ -1,0 +1,88 @@
+# Reddit Biohacking Research (`itsfja/Reddit-research`)
+
+> **What is this project?**  
+> A **£0 / \$0 external-cost** research pipeline that downloads public Reddit posts and comments from biohacking communities (such as `r/biohacking` and `r/Biohackers`), turns messy human discussions into structured data, and analyses:
+> 1. **Product usage** — which supplements, peptides, nootropics, and devices people actually take.
+> 2. **Usage patterns** — typical doses, timing (e.g., morning vs. before bed), and common "stacks" (products taken together).
+> 3. **Side effects** — which unwanted symptoms show up *disproportionately* alongside specific products, separating first-hand experiences from rumours.
+
+---
+
+## Strict Cost Rule
+
+**Zero external spending is authorised without explicit written approval from the project owner (`itsfja`).**
+- All data fetching uses free public archives (**Arctic Shift**).
+- All storage and analysis runs locally using free, open-source Python tools (**DuckDB**, **PyYAML**, **Pydantic**).
+- No paid APIs, cloud databases, or paid AI services are enabled by default.
+- See [Cost & Ethics Policy](docs/03-cost-and-ethics-policy.md) for the budget ledger and approval rules.
+
+---
+
+## Start Here: Documentation (Written in Plain English)
+
+If you are new to data pipelines, Reddit archives, or statistics, read these in order — every technical term is explained from scratch:
+
+1. **[01 — Plain-English Guide ("For Idiots")](docs/01-plain-english-guide.md)**  
+   What every part of this project does, why we built it this way, and a jargon-free glossary.
+2. **[02 — Architecture & Data Flow](docs/02-architecture-and-data-flow.md)**  
+   Diagrams showing how a Reddit comment becomes a side-effect statistic, plus exact folder and database layouts.
+3. **[03 — Cost & Ethics Policy](docs/03-cost-and-ethics-policy.md)**  
+   How we guarantee £0 spend, why we anonymise Reddit usernames, and what data is never uploaded to GitHub.
+4. **[04 — Open Decisions & Roadmap](docs/04-decisions-and-roadmap.md)**  
+   Key choices waiting for your input (e.g., `r/biohacking` vs `r/Biohackers`, pilot size, rule-based vs AI extraction).
+
+---
+
+## Quick Start (Run a Free Pilot Locally)
+
+### 1. Set up Python environment (one-time)
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+### 2. Run the automated self-checks (tests)
+```bash
+pytest
+```
+
+### 3. Download a small pilot sample (free via Arctic Shift)
+```bash
+# Example: pull the last 7 days of posts and comments from r/biohacking (capped safely)
+reddit-research fetch --subreddit biohacking --days 7 --max-posts 200 --max-comments 1000
+```
+
+### 4. Load into the local database & link replies to their parent threads
+```bash
+reddit-research load --subreddit biohacking
+```
+
+### 5. Extract products, doses, and side effects (100% free local rule engine)
+```bash
+reddit-research extract --subreddit biohacking
+```
+
+### 6. Generate a human-readable Markdown report
+```bash
+reddit-research analyze --subreddit biohacking --out reports/pilot_biohacking.md
+```
+
+Or run steps 3–6 in one go:
+```bash
+reddit-research run-pilot --subreddit biohacking --days 7 --max-posts 200 --max-comments 1000
+```
+
+---
+
+## Repository Map
+
+| Path | What lives here |
+|---|---|
+| `docs/` | Plain-English guides, architecture diagrams, cost rules, and roadmap |
+| `config/products.yaml` | Editable dictionary of biohacking products, aliases, and chemical forms |
+| `config/symptoms.yaml` | Editable dictionary of side effects & positive outcomes |
+| `src/reddit_research/` | The Python pipeline code (fetch → store → extract → analyse) |
+| `tests/` | Automated tests verifying every calculation and parsing rule |
+| `data/` | Local-only raw downloads & DuckDB database (**gitignored** — never pushed to GitHub) |
+| `reports/` | Aggregated, anonymised Markdown summary reports |
