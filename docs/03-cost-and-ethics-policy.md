@@ -7,7 +7,7 @@
 
 ### What costs £0 (Pre-approved)
 - Public GitHub repository hosting (`itsfja/Reddit-research`).
-- Free public Reddit archives (**Arctic Shift API** / Academic Torrents).
+- Free public Reddit archives (**Arctic Shift API**; see [05 — Data Sources & Costs](05-data-sources-and-costs.md) for current archive status).
 - Free, open-source Python packages (`duckdb`, `pydantic`, `pyyaml`, `pytest`, etc.).
 - Local computation on the development VM or the owner's own hardware (e.g., local rule extraction, DuckDB SQL queries, or—if ever chosen later—self-hosted open-weights models on the owner's own Proxmox/GPU machine).
 
