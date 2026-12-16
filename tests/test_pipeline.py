@@ -516,9 +516,10 @@ def test_retry_wait_honors_ratelimit_reset_header() -> None:
     # HTTP 429 honors x-ratelimit-reset / retry-after
     assert _compute_retry_wait({"x-ratelimit-reset": "45"}, attempt=0, status_code=429) == 47.0
     assert _compute_retry_wait({"retry-after": "30"}, attempt=0, status_code=429) == 32.0
-    # HTTP 422 ignores top-of-minute x-ratelimit-reset and uses short progressive backoff
-    assert _compute_retry_wait({"x-ratelimit-reset": "58"}, attempt=0, status_code=422) == 4.0
-    assert _compute_retry_wait({"x-ratelimit-reset": "58"}, attempt=1, status_code=422) == 8.0
+    # HTTP 422 ignores top-of-minute x-ratelimit-reset and uses snappy 3s/5s/8s backoff
+    assert _compute_retry_wait({"x-ratelimit-reset": "58"}, attempt=0, status_code=422) == 3.0
+    assert _compute_retry_wait({"x-ratelimit-reset": "58"}, attempt=1, status_code=422) == 5.0
+    assert _compute_retry_wait({"x-ratelimit-reset": "58"}, attempt=2, status_code=422) == 8.0
     # Ignores millisecond epoch headers and caps backoff cleanly
     assert _compute_retry_wait({"x-ratelimit-reset": "1797459720000"}, attempt=0, status_code=429) == 5.0
     assert _compute_retry_wait(None, attempt=6, status_code=429) == 60.0
@@ -542,7 +543,7 @@ def test_retry_wait_honors_ratelimit_reset_header() -> None:
     assert _step_up_limit_value(50, 75) == 75
 
 
-def test_fetch_uses_limit_auto_and_adapts_delay_on_retry(tmp_path: Path, monkeypatch) -> None:
+def test_fetch_holds_steady_limit_auto_across_pages(tmp_path: Path, monkeypatch) -> None:
     from reddit_research import fetch as fetch_mod
 
     settings = Settings(
@@ -553,7 +554,6 @@ def test_fetch_uses_limit_auto_and_adapts_delay_on_retry(tmp_path: Path, monkeyp
         config_dir=REPO_ROOT / "config",
         reports_dir=tmp_path / "reports",
         request_delay_seconds=1.5,
-        max_adaptive_delay_seconds=8.0,
         page_limit="auto",
     )
     seen_urls: list[str] = []
@@ -569,8 +569,8 @@ def test_fetch_uses_limit_auto_and_adapts_delay_on_retry(tmp_path: Path, monkeyp
         call_num += 1
         seen_urls.append(url)
         if call_num == 1:
-            # Simulate 1 retry that stepped limit auto -> 100 before succeeding
-            fetch_mod._LAST_RETRY_COUNT = 1
+            # Even if page 1 needed retries/fallback internally, page 2 must stay at limit=auto & 1.5s!
+            fetch_mod._LAST_RETRY_COUNT = 3
             fetch_mod._LAST_USED_LIMIT = 100
             return {
                 "data": [
@@ -578,7 +578,7 @@ def test_fetch_uses_limit_auto_and_adapts_delay_on_retry(tmp_path: Path, monkeyp
                 ]
             }
         fetch_mod._LAST_RETRY_COUNT = 0
-        fetch_mod._LAST_USED_LIMIT = 100
+        fetch_mod._LAST_USED_LIMIT = "auto"
         return {
             "data": [
                 {"id": "c1", "subreddit": "biohackers", "author": "bob", "created_utc": 900, "body": "before"},
@@ -598,9 +598,9 @@ def test_fetch_uses_limit_auto_and_adapts_delay_on_retry(tmp_path: Path, monkeyp
         output_path=out,
     )
 
-    assert "limit=auto" in seen_urls[0]  # First page asks Arctic Shift for limit=auto
-    assert "limit=100" in seen_urls[1]   # Held at 100 after retry (never dropped to 25/10)
-    assert slept == [3.0]                # Adaptive delay slowed 1.5s -> 3.0s after retry
+    assert "limit=auto" in seen_urls[0]
+    assert "limit=auto" in seen_urls[1]  # Never permanently collapses to 100/50
+    assert slept == [1.5]                # Never permanently ratchets delay up to 7.5s
 
     # When a small explicit max_items (<100) is requested, use integer limit instead of 'auto'
     seen_small: list[str] = []
