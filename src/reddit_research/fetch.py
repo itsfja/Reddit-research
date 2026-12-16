@@ -104,26 +104,43 @@ def fetch_kind(
     before_utc: int | None = None,
     max_items: int | None = None,
     append: bool = False,
+    output_path: Path | None = None,
+    resume: bool = False,
+    progress_every: int = 0,
 ) -> FetchResult:
     """Download posts or comments for a subreddit from Arctic Shift into JSONL.
+
+    Important Arctic Shift quirk handled here:
+    When paginating backwards (`sort=desc`), we intentionally omit `after=` from
+    the HTTP query string and filter `created_utc >= after_utc` client-side.
+    Sending both `after=` and `before=` causes Arctic Shift's DB to time out
+    (`HTTP 422`) on the final few minutes of a month whenever fewer than `limit`
+    rows remain before `after_utc`.
 
     Args:
         subreddit: Subreddit name without `r/` prefix (e.g. `biohacking`).
         kind: Either `"posts"` or `"comments"`.
         settings: Pipeline settings.
-        after_utc: Optional earliest Unix timestamp (inclusive).
-        before_utc: Optional latest Unix timestamp (exclusive cursor).
+        after_utc: Optional earliest Unix timestamp (inclusive), enforced client-side.
+        before_utc: Optional latest Unix timestamp (cursor).
         max_items: Safety cap for pilots; set to None for full backfill.
         append: If True, append to existing JSONL instead of overwriting.
+        output_path: Optional explicit output file path (used by monthly backfill).
+        resume: If True and output_path exists, resume backwards from its oldest timestamp.
+        progress_every: If > 0, print a live progress line every N newly fetched items.
     """
     if kind not in {"posts", "comments"}:
         raise ValueError(f"kind must be 'posts' or 'comments', got {kind!r}")
 
     settings.ensure_dirs()
     sub_clean = subreddit.strip().lower().removeprefix("r/")
-    out_dir = settings.raw_dir / sub_clean
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{kind}.jsonl"
+    if output_path is not None:
+        out_path = output_path
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        out_dir = settings.raw_dir / sub_clean
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{kind}.jsonl"
 
     cursor_before = before_utc
     seen_ids: set[str] = set()
@@ -131,7 +148,35 @@ def fetch_kind(
     oldest_utc: int | None = None
     newest_utc: int | None = None
 
-    mode = "a" if append else "w"
+    # Support mid-month resume from an existing partial JSONL file
+    if resume and out_path.exists():
+        with out_path.open("r", encoding="utf-8") as existing_fh:
+            for line in existing_fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                rec_id = str(rec.get("id", ""))
+                ts = int(rec.get("created_utc") or 0)
+                if rec_id:
+                    seen_ids.add(rec_id)
+                fetched += 1
+                if ts > 0:
+                    if oldest_utc is None or ts < oldest_utc:
+                        oldest_utc = ts
+                    if newest_utc is None or ts > newest_utc:
+                        newest_utc = ts
+        if oldest_utc is not None and (cursor_before is None or oldest_utc < cursor_before):
+            cursor_before = oldest_utc
+        if progress_every > 0 and fetched > 0 and oldest_utc is not None:
+            ts_str = datetime.fromtimestamp(oldest_utc, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            print(f"    resuming partial {kind}: {fetched:,} already saved (continuing before {ts_str})")
+
+    next_progress_mark = ((fetched // progress_every) + 1) * progress_every if progress_every > 0 else 0
+    mode = "a" if (append or resume) else "w"
     with out_path.open(mode, encoding="utf-8") as fh:
         while True:
             remaining = None if max_items is None else max_items - fetched
@@ -142,13 +187,13 @@ def fetch_kind(
             if remaining is not None:
                 limit = min(limit, remaining)
 
+            # Intentionally omit `after=` from the URL (see docstring) to avoid
+            # Arctic Shift HTTP 422 timeouts on sparse tail windows!
             params: dict[str, Any] = {
                 "subreddit": sub_clean,
                 "limit": limit,
                 "sort": "desc",
             }
-            if after_utc is not None:
-                params["after"] = after_utc
             if cursor_before is not None:
                 params["before"] = cursor_before
 
@@ -159,8 +204,19 @@ def fetch_kind(
                 break
 
             page_oldest: int | None = None
+            raw_page_oldest: int | None = None
             added_this_page = 0
+            hit_after_boundary = False
+
             for raw in items:
+                ts_raw = int(raw.get("created_utc") or 0)
+                if ts_raw > 0 and (raw_page_oldest is None or ts_raw < raw_page_oldest):
+                    raw_page_oldest = ts_raw
+
+                if after_utc is not None and ts_raw < after_utc:
+                    hit_after_boundary = True
+                    continue
+
                 item_id = str(raw.get("id", ""))
                 if not item_id or item_id in seen_ids:
                     continue
@@ -172,8 +228,6 @@ def fetch_kind(
                     else _sanitize_comment(raw, sub_clean, settings.hash_salt)
                 )
                 ts = clean["created_utc"]
-                if after_utc is not None and ts < after_utc:
-                    continue
 
                 fh.write(json.dumps(clean, ensure_ascii=False) + "\n")
                 fetched += 1
@@ -189,17 +243,26 @@ def fetch_kind(
                     break
 
             fh.flush()
-            if added_this_page == 0 or page_oldest is None:
+
+            if progress_every > 0 and fetched >= next_progress_mark and oldest_utc is not None:
+                ts_str = datetime.fromtimestamp(oldest_utc, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                print(f"    ... {fetched:,} {kind} fetched (down to {ts_str})")
+                next_progress_mark = ((fetched // progress_every) + 1) * progress_every
+
+            if hit_after_boundary:
+                break
+            if raw_page_oldest is None:
                 break
             if len(items) < min(limit, 50):
-                # Reached the end of available data for this time range
+                # Reached the end of available data for this subreddit
                 break
 
             # Advance cursor backwards safely; avoid infinite loop on identical timestamps
-            next_before = page_oldest
+            anchor = page_oldest if page_oldest is not None else raw_page_oldest
+            next_before = anchor
             if cursor_before is not None and next_before >= cursor_before:
                 next_before = cursor_before - 1
-            if after_utc is not None and next_before <= after_utc:
+            if after_utc is not None and next_before < after_utc:
                 break
             cursor_before = next_before
 
