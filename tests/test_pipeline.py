@@ -445,4 +445,70 @@ def test_qwen_35b_a3b_model_presets_and_think_toggle() -> None:
     assert "qwen3.5-35b-a3b" in listing
 
 
+def test_fetch_omits_after_param_and_resumes_mid_month(tmp_path: Path, monkeypatch) -> None:
+    from reddit_research import fetch as fetch_mod
+
+    settings = Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "test.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+        request_delay_seconds=0.0,
+    )
+    seen_urls: list[str] = []
+
+    def fake_get_json(url: str, _settings: Settings) -> dict:
+        seen_urls.append(url)
+        # Crucial assertion: `after=` must NEVER appear in Arctic Shift sort=desc URLs!
+        assert "after=" not in url
+        # Return 2 items inside [1000, 2000] and 1 item older than after_utc=1000 to trigger clean stop
+        return {
+            "data": [
+                {"id": "c2", "subreddit": "biohackers", "author": "alice", "created_utc": 1500, "body": "mid"},
+                {"id": "c1", "subreddit": "biohackers", "author": "bob", "created_utc": 1005, "body": "tail"},
+                {"id": "c0", "subreddit": "biohackers", "author": "carol", "created_utc": 995, "body": "before"},
+            ]
+        }
+
+    monkeypatch.setattr(fetch_mod, "_http_get_json", fake_get_json)
+
+    partial = tmp_path / "data" / "raw" / "biohackers" / "monthly" / "2025-03_comments.jsonl.partial"
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    # Pre-seed 1 already-fetched record at created_utc=1800 to verify mid-month resume
+    partial.write_text(
+        json.dumps(
+            {
+                "id": "c3",
+                "subreddit": "biohackers",
+                "link_id": "p1",
+                "parent_id": "t3_p1",
+                "author_hash": "u_seed",
+                "created_utc": 1800,
+                "body": "already saved",
+                "score": 1,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    res = fetch_mod.fetch_kind(
+        "biohackers",
+        "comments",
+        settings,
+        after_utc=1000,
+        before_utc=2000,
+        output_path=partial,
+        resume=True,
+    )
+    assert len(seen_urls) == 1
+    assert "before=1800" in seen_urls[0]  # Resumed from oldest saved timestamp, NOT 2000!
+    assert res.fetched_count == 3  # c3 (seed) + c2 + c1; c0 (< 1000) excluded!
+    ids = [json.loads(line)["id"] for line in partial.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert ids == ["c3", "c2", "c1"]
+
+
+
 

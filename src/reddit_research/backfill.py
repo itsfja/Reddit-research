@@ -125,14 +125,25 @@ def _fetch_month_to_file(
     settings: Settings,
     *,
     max_items: int | None,
+    allow_resume: bool = True,
+    verbose: bool = True,
 ) -> tuple[Path, int]:
-    """Fetch one month into its dedicated JSONL file under data/raw/<sub_clean>/monthly/."""
+    """Fetch one month into a resumable .partial JSONL file, renaming atomically when complete."""
     sub_clean = subreddit.strip().lower().removeprefix("r/")
     monthly_dir = settings.raw_dir / sub_clean / "monthly"
     monthly_dir.mkdir(parents=True, exist_ok=True)
     target_path = monthly_dir / f"{window.month_key}_{kind}.jsonl"
+    partial_path = monthly_dir / f"{window.month_key}_{kind}.jsonl.partial"
 
-    # Fetch via standard polite Arctic Shift fetcher, then move into monthly archive path
+    if allow_resume and target_path.exists() and not partial_path.exists():
+        count = sum(1 for line in target_path.open("r", encoding="utf-8") if line.strip())
+        if verbose:
+            print(f"    reusing completed {window.month_key}_{kind}.jsonl ({count:,} {kind})")
+        return target_path, count
+
+    if not allow_resume and partial_path.exists():
+        partial_path.unlink()
+
     res = fetch_kind(
         sub_clean,
         kind,
@@ -140,10 +151,12 @@ def _fetch_month_to_file(
         after_utc=window.after_utc,
         before_utc=window.before_utc,
         max_items=max_items,
-        append=False,
+        output_path=partial_path,
+        resume=allow_resume,
+        progress_every=2000 if (verbose and kind == "comments") else 0,
     )
-    if res.output_path.exists():
-        res.output_path.replace(target_path)
+    if partial_path.exists():
+        partial_path.replace(target_path)
     return target_path, res.fetched_count
 
 
@@ -174,20 +187,28 @@ def backfill_year(
                 print(f"  [r/{sub_clean} {win.month_key}] already completed — skipping")
             continue
 
+        now = datetime.now(timezone.utc)
+        is_current_month = (win.year == now.year and win.month == now.month)
+        allow_resume = not is_current_month and not force
+
         if verbose:
             print(f"  [r/{sub_clean} {win.month_key}] fetching posts & comments from Arctic Shift...")
 
         posts_file, p_fetched = _fetch_month_to_file(
-            sub_clean, "posts", win, settings, max_items=max_posts_per_month
+            sub_clean, "posts", win, settings, max_items=max_posts_per_month, allow_resume=allow_resume, verbose=verbose
         )
         comments_file, c_fetched = _fetch_month_to_file(
-            sub_clean, "comments", win, settings, max_items=max_comments_per_month
+            sub_clean,
+            "comments",
+            win,
+            settings,
+            max_items=max_comments_per_month,
+            allow_resume=allow_resume,
+            verbose=verbose,
         )
         load_res = load_jsonl_files(sub_clean, settings, posts_file, comments_file)
 
         # Only checkpoint completed months (don't permanently lock an in-progress current month!)
-        now = datetime.now(timezone.utc)
-        is_current_month = (win.year == now.year and win.month == now.month)
         if not is_current_month:
             _mark_month_completed(sub_clean, win.month_key, p_fetched, c_fetched, settings)
 
