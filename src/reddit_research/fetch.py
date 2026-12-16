@@ -34,19 +34,55 @@ class FetchResult:
 POST_FIELDS = "id,subreddit,author,created_utc,title,selftext,score,num_comments"
 COMMENT_FIELDS = "id,subreddit,link_id,parent_id,author,created_utc,body,score"
 
-_LIMIT_STEP_DOWN: dict[str, str] = {
-    "limit=100": "limit=50",
-    "limit=50": "limit=25",
-    "limit=25": "limit=10",
-}
+LIMIT_LADDER: tuple[int, ...] = (100, 75, 50, 25, 10)
+ADAPTIVE_HOLD_CLEAN_PAGES = 20
+_LAST_USED_LIMIT: int | None = None
+
+
+def _extract_limit(url: str) -> int | None:
+    """Extract the integer `limit=` query parameter from a URL, if present."""
+    parsed = urllib.parse.urlparse(url)
+    vals = urllib.parse.parse_qs(parsed.query).get("limit")
+    if not vals:
+        return None
+    try:
+        return int(vals[0])
+    except ValueError:
+        return None
+
+
+def _replace_limit(url: str, new_limit: int) -> str:
+    """Return a copy of `url` with `limit=` updated to `new_limit`."""
+    parsed = urllib.parse.urlparse(url)
+    params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    updated = [(k, str(new_limit) if k == "limit" else v) for k, v in params]
+    new_query = urllib.parse.urlencode(updated)
+    return urllib.parse.urlunparse(parsed._replace(query=new_query))
+
+
+def _step_down_limit_value(current: int) -> int:
+    """Return the next lower rung in LIMIT_LADDER (100 -> 75 -> 50 -> 25 -> 10)."""
+    for rung in LIMIT_LADDER:
+        if rung < current:
+            return rung
+    return LIMIT_LADDER[-1]
+
+
+def _step_up_limit_value(current: int, max_limit: int) -> int:
+    """Return the next higher rung in LIMIT_LADDER up to `max_limit`."""
+    for rung in reversed(LIMIT_LADDER):
+        if current < rung <= max_limit:
+            return rung
+    return min(max_limit, LIMIT_LADDER[0])
 
 
 def _step_down_limit(url: str) -> str:
-    """Lighten query load on HTTP 422 timeouts by stepping limit down 100 -> 50 -> 25 -> 10."""
-    for cur, nxt in _LIMIT_STEP_DOWN.items():
-        if cur in url:
-            return url.replace(cur, nxt, 1)
-    return url
+    """Lighten query load on HTTP 422 timeouts by stepping limit down 100 -> 75 -> 50 -> 25 -> 10."""
+    cur = _extract_limit(url)
+    if cur is None:
+        return url
+    nxt = _step_down_limit_value(cur)
+    return _replace_limit(url, nxt) if nxt != cur else url
 
 
 def _compute_retry_wait(headers: Any, attempt: int, *, status_code: int = 429) -> float:
@@ -71,7 +107,8 @@ def _compute_retry_wait(headers: Any, attempt: int, *, status_code: int = 429) -
 
 
 def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
-    """Fetch JSON from Arctic Shift with progressive limit step-down and calm backoff."""
+    """Fetch JSON from Arctic Shift with progressive limit step-down and clear busy logging."""
+    global _LAST_USED_LIMIT
     last_err: Exception | None = None
     current_url = url
     for attempt in range(settings.max_retries):
@@ -84,16 +121,24 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
         )
         try:
             with urllib.request.urlopen(req, timeout=settings.request_timeout_seconds) as resp:
+                _LAST_USED_LIMIT = _extract_limit(current_url)
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
             last_err = err
             # 422 (Arctic Shift query timeout), 429 (rate limit), 5xx (transient)
             if err.code in {422, 429, 500, 502, 503, 504}:
+                failed_limit = _extract_limit(current_url)
                 if err.code == 422:
                     current_url = _step_down_limit(current_url)
+                proposed_limit = _extract_limit(current_url)
                 wait = _compute_retry_wait(err.headers, attempt, status_code=err.code)
+                limit_info = (
+                    f", limit {failed_limit} -> {proposed_limit}"
+                    if failed_limit is not None and proposed_limit is not None
+                    else ""
+                )
                 print(
-                    f"    [Arctic Shift busy (HTTP {err.code}) — waiting {int(round(wait))}s "
+                    f"    [Arctic Shift busy (HTTP {err.code}{limit_info}) — waiting {int(round(wait))}s "
                     f"before retry {attempt + 1}/{settings.max_retries}...]",
                     flush=True,
                 )
@@ -103,8 +148,10 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
         except (urllib.error.URLError, TimeoutError) as err:
             last_err = err
             wait = min(60.0, 5.0 * (2**attempt))
+            cur_lim = _extract_limit(current_url)
+            limit_info = f", limit {cur_lim}" if cur_lim is not None else ""
             print(
-                f"    [Network hiccup ({type(err).__name__}) — waiting {int(round(wait))}s "
+                f"    [Network hiccup ({type(err).__name__}{limit_info}) — waiting {int(round(wait))}s "
                 f"before retry {attempt + 1}/{settings.max_retries}...]",
                 flush=True,
             )
@@ -224,6 +271,8 @@ def fetch_kind(
             print(f"    resuming partial {kind}: {fetched:,} already saved (continuing before {ts_str})")
 
     next_progress_mark = ((fetched // progress_every) + 1) * progress_every if progress_every > 0 else 0
+    adaptive_limit = settings.page_limit
+    clean_pages_at_adaptive = 0
     mode = "a" if (append or resume) else "w"
     with out_path.open(mode, encoding="utf-8") as fh:
         while True:
@@ -231,7 +280,7 @@ def fetch_kind(
             if remaining is not None and remaining <= 0:
                 break
 
-            limit = settings.page_limit
+            limit = adaptive_limit
             if remaining is not None:
                 limit = min(limit, remaining)
 
@@ -248,7 +297,32 @@ def fetch_kind(
                 params["before"] = cursor_before
 
             url = f"{settings.arctic_shift_base_url}/{kind}/search?{urllib.parse.urlencode(params)}"
+            global _LAST_USED_LIMIT
+            _LAST_USED_LIMIT = limit
             payload = _http_get_json(url, settings)
+
+            # Adaptive page size: hold stepped-down limit for 20 clean pages before probing back up
+            used_limit = _LAST_USED_LIMIT if _LAST_USED_LIMIT is not None else limit
+            if used_limit < adaptive_limit:
+                adaptive_limit = used_limit
+                clean_pages_at_adaptive = 0
+                print(
+                    f"    [Adaptive page size: holding at limit={adaptive_limit} "
+                    f"for {ADAPTIVE_HOLD_CLEAN_PAGES} clean pages]",
+                    flush=True,
+                )
+            elif adaptive_limit < settings.page_limit:
+                clean_pages_at_adaptive += 1
+                if clean_pages_at_adaptive >= ADAPTIVE_HOLD_CLEAN_PAGES:
+                    next_lim = _step_up_limit_value(adaptive_limit, settings.page_limit)
+                    print(
+                        f"    [Adaptive page size: {clean_pages_at_adaptive} clean pages at "
+                        f"limit={adaptive_limit} — probing limit {adaptive_limit} -> {next_lim}]",
+                        flush=True,
+                    )
+                    adaptive_limit = next_lim
+                    clean_pages_at_adaptive = 0
+
             items = payload.get("data") or []
             if not items:
                 break

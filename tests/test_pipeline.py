@@ -523,15 +523,20 @@ def test_retry_wait_honors_ratelimit_reset_header() -> None:
     assert _compute_retry_wait({"x-ratelimit-reset": "1797459720000"}, attempt=0, status_code=429) == 5.0
     assert _compute_retry_wait(None, attempt=6, status_code=429) == 60.0
 
-    # Progressive limit step-down: 100 -> 50 -> 25 -> 10
+    # Progressive limit step-down: 100 -> 75 -> 50 -> 25 -> 10 and step-up back to 100
+    from reddit_research.fetch import _extract_limit, _step_up_limit_value
+
     u = "https://example.test/api?limit=100&sort=desc"
-    u = _step_down_limit(u)
-    assert "limit=50" in u
-    u = _step_down_limit(u)
-    assert "limit=25" in u
-    u = _step_down_limit(u)
-    assert "limit=10" in u
-    assert _step_down_limit(u) == u
+    for expected in (75, 50, 25, 10, 10):
+        u = _step_down_limit(u)
+        assert _extract_limit(u) == expected
+
+    assert _step_up_limit_value(10, 100) == 25
+    assert _step_up_limit_value(25, 100) == 50
+    assert _step_up_limit_value(50, 100) == 75
+    assert _step_up_limit_value(75, 100) == 100
+    assert _step_up_limit_value(50, 75) == 75
+
 
 
 

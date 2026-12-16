@@ -79,6 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional NAS folder (e.g. R:\\Reddit-research-backups) to auto-backup after each completed year",
     )
+    p_bf.add_argument(
+        "--page-limit",
+        type=int,
+        default=100,
+        help="Starting Arctic Shift page size (10-100, default: 100; adapts down automatically on HTTP 422)",
+    )
     p_bf.add_argument("--force", action="store_true", help="Re-download months already marked completed")
     p_bf.add_argument("--status", action="store_true", help="Show completed backfill progress without downloading")
 
@@ -209,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
             print(format_backfill_status(args.subreddits, settings))
             return 0
 
+        settings.page_limit = max(10, min(100, args.page_limit))
         years = [args.year] if args.year is not None else list(range(args.from_year, args.to_year + 1))
         max_p = None if args.max_posts_per_month == 0 else args.max_posts_per_month
         max_c = None if args.max_comments_per_month == 0 else args.max_comments_per_month
