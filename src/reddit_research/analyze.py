@@ -275,14 +275,17 @@ def _compute_ror_signals(
     *,
     first_hand_only: bool,
     min_signal_users: int,
+    max_stack_size: int = 4,
 ) -> tuple[int, list[RORSignal]]:
     exp_filter_sql = "AND pm.experience_type = 'first_hand'" if first_hand_only else ""
+    stack_filter_sql = f"AND pm.stack_size <= {int(max_stack_size)}"
     user_product_rows = conn.execute(
         f"""
         SELECT DISTINCT pm.author_hash, pm.compound
         FROM product_mentions pm
         WHERE pm.subreddit = ?
           AND pm.author_hash != 'DELETED'
+          {stack_filter_sql}
           {exp_filter_sql}
         """,
         [sub_clean],
@@ -302,6 +305,7 @@ def _compute_ror_signals(
           AND pm.author_hash != 'DELETED'
           AND sm.polarity = 'side_effect'
           AND sm.negated = FALSE
+          {stack_filter_sql}
           {exp_filter_sql}
         GROUP BY pm.compound, sm.symptom
         """,
@@ -318,6 +322,7 @@ def _compute_ror_signals(
           AND sm.author_hash != 'DELETED'
           AND sm.polarity = 'side_effect'
           AND sm.negated = FALSE
+          {stack_filter_sql}
           {exp_filter_sql}
         """,
         [sub_clean],

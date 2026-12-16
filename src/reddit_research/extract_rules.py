@@ -82,16 +82,17 @@ NUMERIC_DOSE_REGEX = re.compile(
     re.IGNORECASE,
 )
 
-# Reject container / reconstitution / food-weight numbers right around a dose match
+# Reject container / reconstitution / food-weight / bloodwork concentration numbers (e.g. mg/dL, ng/mL, IU/L)
 NON_DOSE_FOLLOWING_REGEX = re.compile(
-    r"^\s*(?:/\s*(?:ml|vial|bottle|kit)|vials?|bottles?|kits?|packs?|tubs?|containers?|"
-    r"bac\b|bacteriostatic|water|syringe|protein|carbs?|fat\b|sugar|fiber|chicken|beef|meat|oats|rice)\b",
+    r"^\s*(?:/\s*(?:dl|l\b|ml|vial|bottle|kit|kg\b|lb\b)|vials?|bottles?|kits?|packs?|tubs?|containers?|"
+    r"bac\b|bacteriostatic|water|syringe|protein|carbs?|fat\b|sugar|fiber|chicken|beef|meat|oats|rice|"
+    r"cholesterol|triglycerides|creatinine|glucose|hdl|ldl)\b",
     re.IGNORECASE,
 )
 
 RECONSTITUTION_NEARBY_REGEX = re.compile(
     r"(?:with\s+\d+(?:\.\d+)?\s*ml\s*bac|-\s*\d+(?:\.\d+)?\s*ml\s*bac|\b\d+(?:\.\d+)?\s*ml\s*(?:of\s+)?bac\b|"
-    r"\bvial\b|\breconstitut\w*\b)",
+    r"\bvial\b|\breconstitut\w*\b|\b(?:ldl|hdl|cholesterol|triglycerides|apob|creatinine|glucose|fasting insulin)\b)",
     re.IGNORECASE,
 )
 
@@ -104,13 +105,14 @@ NON_DOSE_PRECEDING_REGEX = re.compile(
 TIMING_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("weekly", re.compile(r"\b(?:once a week|once weekly|per week|a week|every week|weekly|q7d|every 7 days)\b", re.I)),
     ("twice_weekly", re.compile(r"\b(?:twice a week|twice weekly|2x\s*(?:a\s*)?week|every 3\.5 days|e3\.5d|every 3-4 days)\b", re.I)),
+    ("3x_weekly", re.compile(r"\b(?:3x\s*(?:a\s*)?week|three times a week|mwf\b|mon/?wed/?fri|monday.{0,8}wednesday.{0,8}friday)\b", re.I)),
     ("split_dose", re.compile(r"\b(?:split\s*dos(?:e|ing)|splitting\s*(?:my\s*)?dose|micro\s*dos(?:e|ing))\b", re.I)),
     ("every_other_day", re.compile(r"\b(?:every other day|eod|every 2 days)\b", re.I)),
     ("5_on_2_off", re.compile(r"\b(?:5\s*days?\s*on|5\s*on\s*2\s*off|weekdays only)\b", re.I)),
     ("daily", re.compile(r"\b(?:every day|everyday|daily|once a day|ed\b|per day|a day)\b", re.I)),
     ("twice_daily", re.compile(r"\b(?:twice a day|twice daily|2x\s*(?:a\s*)?day|bid\b|am and pm)\b", re.I)),
     ("cycled", re.compile(r"\b(?:cycle|cycling|weeks on|weeks off|washout)\b", re.I)),
-    ("titrating", re.compile(r"\b(?:titrat(?:e|ing|ion)|ramping up|moved up to|bumped up to|starting dose|maintenance dose)\b", re.I)),
+    ("titrating", re.compile(r"\b(?:titrat(?:e|ing|ion)|ramping up|moved up to|bumped up to|upped\s+(?:my\s+)?dose|starting dose|maintenance dose)\b", re.I)),
     ("before_bed", re.compile(r"\b(?:before bed|at night|bedtime|before sleep|at bedtime)\b", re.I)),
     ("morning", re.compile(r"\b(?:in the morning|every morning|first thing|upon waking|in the am)\b", re.I)),
     ("with_food", re.compile(r"\b(?:with food|with a meal|with meals|with dinner|with breakfast|with fat)\b", re.I)),
@@ -120,7 +122,7 @@ TIMING_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 # Route of administration patterns
 ROUTE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("subq", re.compile(r"\b(?:subq|sub-q|subcutaneous|sq\b|pinning|pinned|inject(?:ing|ed|ion)?|insulin syringe|belly fat|abdomen)\b", re.I)),
+    ("subq", re.compile(r"\b(?:subq|sub-q|subcutaneous|sq\b|pin|pinning|pinned|inject(?:ing|ed|ion)?|insulin syringe|belly fat|abdomen)\b", re.I)),
     ("im", re.compile(r"\b(?:intramuscular|im injection|pinned im)\b", re.I)),
     ("oral", re.compile(r"\b(?:oral|orally|capsule|capsules|pill|pills|tablet|tablets|softgel|powder|gummies)\b", re.I)),
     ("sublingual", re.compile(r"\b(?:sublingual|under (?:the|my) tongue|troche|drops)\b", re.I)),

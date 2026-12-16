@@ -242,3 +242,109 @@ def test_end_to_end_local_pipeline_with_consensus_and_comparison(tmp_path: Path)
     assert "`r/biohacking`" in cmp_text
     assert "`r/biohackers`" in cmp_text
     assert "`ashwagandha`" in cmp_text
+
+    # Verify standalone interactive HTML dashboard generates cleanly with zero raw post text leaked
+    from reddit_research.dashboard import generate_dashboard_html
+
+    dash_path = generate_dashboard_html(["biohacking", "Biohackers"], settings, min_signal_users=2, min_dose_users=3)
+    dash_html = dash_path.read_text(encoding="utf-8")
+    assert "<!DOCTYPE html>" in dash_html
+    assert "ashwagandha" in dash_html
+    assert "Tight consensus" in dash_html
+    assert "u_alice" not in dash_html  # No author hashes leaked
+    assert "awful anhedonia after 2 weeks" not in dash_html  # No raw post text leaked
+
+
+def test_bloodwork_lab_values_rejected_as_doses() -> None:
+    lab_text = "My bloodwork showed LDL 110 mg/dL, total cholesterol 195 mg/dl, and triglycerides 80 mg/dL."
+    assert parse_doses(lab_text) == []
+
+
+def test_local_llm_spend_guardrail_and_indication_separation(tmp_path: Path) -> None:
+    import pytest
+    from reddit_research.extract_llm import (
+        LLMExtractionPayload,
+        LLMMention,
+        _strip_json_fences,
+        apply_llm_extractions_to_tables,
+        call_local_llm,
+        is_local_or_lan_url,
+    )
+    from reddit_research.store import connect_db
+
+    # Localhost & private LAN allowed; cloud APIs strictly blocked by default
+    assert is_local_or_lan_url("http://127.0.0.1:11434/v1/chat/completions") is True
+    assert is_local_or_lan_url("http://localhost:11434/v1/chat/completions") is True
+    assert is_local_or_lan_url("http://192.168.1.50:11434/v1/chat/completions") is True
+    assert is_local_or_lan_url("https://api.openai.com/v1/chat/completions") is False
+
+    with pytest.raises(ValueError, match="£0 external spend policy"):
+        call_local_llm("test", "", endpoint="https://api.openai.com/v1/chat/completions")
+
+    # Strips Qwen3 <think> blocks and markdown fences cleanly
+    cleaned = _strip_json_fences('<think>reasoning here</think>\n```json\n{"mentions": []}\n```')
+    assert cleaned == '{"mentions": []}'
+
+    # Verify apply_llm writes true side_effects & doses while EXCLUDING indications!
+    settings = Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "llm_test.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+    )
+    sub_dir = settings.raw_dir / "biohacking"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    (sub_dir / "posts.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "m1",
+                "subreddit": "biohacking",
+                "author_hash": "u_tester",
+                "created_utc": 1760000000,
+                "title": "Taking Selank for anxiety, gave me headaches",
+                "selftext": "I take 500 mcg Selank for anxiety. It gave me a headache.",
+                "score": 5,
+                "num_comments": 0,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    load_jsonl_into_db("biohacking", settings)
+    run_extraction("biohacking", settings)
+
+    # Insert a cached Qwen extraction separating indication ("anxiety") from side_effect ("headache")
+    payload = LLMExtractionPayload(
+        mentions=[
+            LLMMention(
+                product_raw="Selank",
+                experience_type="first_hand",
+                dose_value=500.0,
+                dose_unit="mcg",
+                route="nasal",
+                indications=["anxiety"],
+                side_effects=["headache"],
+                benefits=[],
+                evidence_quote="500 mcg Selank for anxiety. It gave me a headache.",
+            )
+        ]
+    )
+    conn = connect_db(settings)
+    conn.execute(
+        "INSERT INTO llm_extractions VALUES (?, ?, ?, ?, ?)",
+        ["m1", "biohacking", "qwen2.5:14b", payload.model_dump_json(), 1760000100],
+    )
+    conn.close()
+
+    apply_res = apply_llm_extractions_to_tables("biohacking", settings, model_name="qwen2.5:14b")
+    assert apply_res.extractions_read == 1
+    assert apply_res.dose_events_written == 1
+    assert apply_res.symptom_mentions_written == 1
+
+    conn = connect_db(settings)
+    syms = conn.execute("SELECT symptom FROM symptom_mentions WHERE message_id = 'm1'").fetchall()
+    conn.close()
+    assert syms == [("headache",)]  # "anxiety" indication was NOT recorded as a side effect!
+
