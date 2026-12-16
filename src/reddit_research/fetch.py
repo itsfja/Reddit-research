@@ -34,24 +34,36 @@ class FetchResult:
 POST_FIELDS = "id,subreddit,author,created_utc,title,selftext,score,num_comments"
 COMMENT_FIELDS = "id,subreddit,link_id,parent_id,author,created_utc,body,score"
 
-LIMIT_LADDER: tuple[int, ...] = (100, 75, 50, 25, 10)
+LimitValue = int | str
+
+LIMIT_LADDER: tuple[LimitValue, ...] = ("auto", 100, 50)
+MIN_STEPDOWN_LIMIT = 50
 ADAPTIVE_HOLD_CLEAN_PAGES = 20
-_LAST_USED_LIMIT: int | None = None
+_LAST_USED_LIMIT: LimitValue | None = None
+_LAST_RETRY_COUNT: int = 0
 
 
-def _extract_limit(url: str) -> int | None:
-    """Extract the integer `limit=` query parameter from a URL, if present."""
+def _limit_rank(val: LimitValue) -> int:
+    """Numeric ordering for limits so `'auto'` (100-1000 rows) ranks above 100."""
+    return 1000 if str(val).lower() == "auto" else int(val)
+
+
+def _extract_limit(url: str) -> LimitValue | None:
+    """Extract the `limit=` query parameter (`'auto'` or integer) from a URL, if present."""
     parsed = urllib.parse.urlparse(url)
     vals = urllib.parse.parse_qs(parsed.query).get("limit")
     if not vals:
         return None
+    raw = vals[0].strip().lower()
+    if raw == "auto":
+        return "auto"
     try:
-        return int(vals[0])
+        return int(raw)
     except ValueError:
         return None
 
 
-def _replace_limit(url: str, new_limit: int) -> str:
+def _replace_limit(url: str, new_limit: LimitValue) -> str:
     """Return a copy of `url` with `limit=` updated to `new_limit`."""
     parsed = urllib.parse.urlparse(url)
     params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
@@ -60,24 +72,28 @@ def _replace_limit(url: str, new_limit: int) -> str:
     return urllib.parse.urlunparse(parsed._replace(query=new_query))
 
 
-def _step_down_limit_value(current: int) -> int:
-    """Return the next lower rung in LIMIT_LADDER (100 -> 75 -> 50 -> 25 -> 10)."""
+def _step_down_limit_value(current: LimitValue) -> LimitValue:
+    """Return the next lower rung in LIMIT_LADDER (`auto -> 100 -> 50`, floored at 50)."""
+    cur_rank = _limit_rank(current)
     for rung in LIMIT_LADDER:
-        if rung < current:
+        if _limit_rank(rung) < cur_rank:
             return rung
-    return LIMIT_LADDER[-1]
+    return current
 
 
-def _step_up_limit_value(current: int, max_limit: int) -> int:
-    """Return the next higher rung in LIMIT_LADDER up to `max_limit`."""
+def _step_up_limit_value(current: LimitValue, max_limit: LimitValue) -> LimitValue:
+    """Return the next higher rung in LIMIT_LADDER (`50 -> 100 -> auto`) up to `max_limit`."""
+    cur_rank = _limit_rank(current)
+    max_rank = _limit_rank(max_limit)
     for rung in reversed(LIMIT_LADDER):
-        if current < rung <= max_limit:
+        r_rank = _limit_rank(rung)
+        if cur_rank < r_rank <= max_rank:
             return rung
-    return min(max_limit, LIMIT_LADDER[0])
+    return max_limit if cur_rank < max_rank else current
 
 
 def _step_down_limit(url: str) -> str:
-    """Lighten query load on HTTP 422 timeouts by stepping limit down 100 -> 75 -> 50 -> 25 -> 10."""
+    """Lighten query load on HTTP 422 timeouts (`auto -> 100 -> 50`), never shrinking below 50."""
     cur = _extract_limit(url)
     if cur is None:
         return url
@@ -107,8 +123,9 @@ def _compute_retry_wait(headers: Any, attempt: int, *, status_code: int = 429) -
 
 
 def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
-    """Fetch JSON from Arctic Shift with progressive limit step-down and clear busy logging."""
-    global _LAST_USED_LIMIT
+    """Fetch JSON from Arctic Shift with floored limit step-down (`auto -> 100 -> 50`) and busy logging."""
+    global _LAST_USED_LIMIT, _LAST_RETRY_COUNT
+    _LAST_RETRY_COUNT = 0
     last_err: Exception | None = None
     current_url = url
     for attempt in range(settings.max_retries):
@@ -122,6 +139,7 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
         try:
             with urllib.request.urlopen(req, timeout=settings.request_timeout_seconds) as resp:
                 _LAST_USED_LIMIT = _extract_limit(current_url)
+                _LAST_RETRY_COUNT = attempt
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
             last_err = err
@@ -271,8 +289,9 @@ def fetch_kind(
             print(f"    resuming partial {kind}: {fetched:,} already saved (continuing before {ts_str})")
 
     next_progress_mark = ((fetched // progress_every) + 1) * progress_every if progress_every > 0 else 0
-    adaptive_limit = settings.page_limit
-    clean_pages_at_adaptive = 0
+    adaptive_limit: LimitValue = settings.page_limit
+    current_delay: float = settings.request_delay_seconds
+    clean_pages_at_state = 0
     mode = "a" if (append or resume) else "w"
     with out_path.open(mode, encoding="utf-8") as fh:
         while True:
@@ -280,9 +299,13 @@ def fetch_kind(
             if remaining is not None and remaining <= 0:
                 break
 
-            limit = adaptive_limit
+            limit: LimitValue = adaptive_limit
             if remaining is not None:
-                limit = min(limit, remaining)
+                if isinstance(limit, int):
+                    limit = min(limit, remaining)
+                elif remaining < 100:
+                    # Avoid requesting limit=auto (100-1000 rows) when a small cap remains
+                    limit = remaining
 
             # Intentionally omit `after=` from the URL (see docstring) to avoid
             # Arctic Shift HTTP 422 timeouts on sparse tail windows, and pass `fields=`
@@ -297,31 +320,62 @@ def fetch_kind(
                 params["before"] = cursor_before
 
             url = f"{settings.arctic_shift_base_url}/{kind}/search?{urllib.parse.urlencode(params)}"
-            global _LAST_USED_LIMIT
+            global _LAST_USED_LIMIT, _LAST_RETRY_COUNT
             _LAST_USED_LIMIT = limit
+            _LAST_RETRY_COUNT = 0
             payload = _http_get_json(url, settings)
 
-            # Adaptive page size: hold stepped-down limit for 20 clean pages before probing back up
+            # Adaptive pacing + floored page size (auto -> 100 -> 50):
+            # Live runs showed Arctic Shift HTTP 422 is triggered by request rate / server
+            # load rather than small page sizes, so we never drop below limit=50 and instead
+            # gently increase inter-page delay when retries occur, recovering after 20 clean pages.
             used_limit = _LAST_USED_LIMIT if _LAST_USED_LIMIT is not None else limit
-            if used_limit < adaptive_limit:
-                adaptive_limit = used_limit
-                clean_pages_at_adaptive = 0
-                print(
-                    f"    [Adaptive page size: holding at limit={adaptive_limit} "
-                    f"for {ADAPTIVE_HOLD_CLEAN_PAGES} clean pages]",
-                    flush=True,
-                )
-            elif adaptive_limit < settings.page_limit:
-                clean_pages_at_adaptive += 1
-                if clean_pages_at_adaptive >= ADAPTIVE_HOLD_CLEAN_PAGES:
-                    next_lim = _step_up_limit_value(adaptive_limit, settings.page_limit)
+            retries_this_page = _LAST_RETRY_COUNT
+            if retries_this_page > 0:
+                clean_pages_at_state = 0
+                if (
+                    _limit_rank(used_limit) < _limit_rank(adaptive_limit)
+                    and _limit_rank(used_limit) >= MIN_STEPDOWN_LIMIT
+                ):
+                    adaptive_limit = used_limit
+                old_delay = current_delay
+                if settings.request_delay_seconds > 0:
+                    current_delay = min(
+                        settings.max_adaptive_delay_seconds, round(current_delay + 1.5, 2)
+                    )
+                if current_delay > old_delay:
                     print(
-                        f"    [Adaptive page size: {clean_pages_at_adaptive} clean pages at "
-                        f"limit={adaptive_limit} — probing limit {adaptive_limit} -> {next_lim}]",
+                        f"    [Adaptive pacing: slowing delay {old_delay:.1f}s -> {current_delay:.1f}s "
+                        f"(limit={adaptive_limit}) for {ADAPTIVE_HOLD_CLEAN_PAGES} clean pages]",
                         flush=True,
                     )
-                    adaptive_limit = next_lim
-                    clean_pages_at_adaptive = 0
+                else:
+                    print(
+                        f"    [Adaptive pacing: holding delay {current_delay:.1f}s "
+                        f"(limit={adaptive_limit}) for {ADAPTIVE_HOLD_CLEAN_PAGES} clean pages]",
+                        flush=True,
+                    )
+            elif (
+                _limit_rank(adaptive_limit) < _limit_rank(settings.page_limit)
+                or current_delay > settings.request_delay_seconds
+            ):
+                clean_pages_at_state += 1
+                if clean_pages_at_state >= ADAPTIVE_HOLD_CLEAN_PAGES:
+                    old_limit = adaptive_limit
+                    old_delay = current_delay
+                    if _limit_rank(adaptive_limit) < _limit_rank(settings.page_limit):
+                        adaptive_limit = _step_up_limit_value(adaptive_limit, settings.page_limit)
+                    if current_delay > settings.request_delay_seconds:
+                        current_delay = max(
+                            settings.request_delay_seconds, round(current_delay - 1.0, 2)
+                        )
+                    print(
+                        f"    [Adaptive pacing: {clean_pages_at_state} clean pages — "
+                        f"probing limit {old_limit} -> {adaptive_limit}, "
+                        f"delay {old_delay:.1f}s -> {current_delay:.1f}s]",
+                        flush=True,
+                    )
+                    clean_pages_at_state = 0
 
             items = payload.get("data") or []
             if not items:
@@ -370,7 +424,11 @@ def fetch_kind(
 
             if progress_every > 0 and fetched >= next_progress_mark and oldest_utc is not None:
                 ts_str = datetime.fromtimestamp(oldest_utc, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-                print(f"    ... {fetched:,} {kind} fetched (down to {ts_str})")
+                print(
+                    f"    ... {fetched:,} {kind} fetched (down to {ts_str}, "
+                    f"batch={len(items)}, delay={current_delay:.1f}s)",
+                    flush=True,
+                )
                 next_progress_mark = ((fetched // progress_every) + 1) * progress_every
 
             if hit_after_boundary:
@@ -387,7 +445,8 @@ def fetch_kind(
                 break
             cursor_before = next_before
 
-            time.sleep(settings.request_delay_seconds)
+            if current_delay > 0:
+                time.sleep(current_delay)
 
     return FetchResult(
         subreddit=sub_clean,
