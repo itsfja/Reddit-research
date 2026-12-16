@@ -15,6 +15,8 @@ from .extract_llm import (
     DEFAULT_LOCAL_ENDPOINT,
     DEFAULT_QWEN_MODEL,
     apply_llm_extractions_to_tables,
+    format_model_presets,
+    get_model_preset,
     run_local_llm_extraction,
 )
 from .extract_rules import run_extraction
@@ -108,7 +110,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run resumable Stage-B extraction via local Qwen (Ollama/vLLM, £0 localhost/LAN guardrail).",
     )
     p_llm.add_argument("--subreddit", default="biohacking")
-    p_llm.add_argument("--model", default=DEFAULT_QWEN_MODEL, help=f"Local model name (default: {DEFAULT_QWEN_MODEL})")
+    p_llm.add_argument(
+        "--model",
+        default=DEFAULT_QWEN_MODEL,
+        help=f"Preset alias (e.g. qwen4-35b-a3b, qwen3.6-35b-a3b, qwen3.5-35b-a3b, qwen2.5-14b) or raw Ollama tag (default: {DEFAULT_QWEN_MODEL})",
+    )
+    p_llm.add_argument("--list-models", action="store_true", help="List built-in local Qwen presets and exit")
     p_llm.add_argument(
         "--endpoint",
         default=DEFAULT_LOCAL_ENDPOINT,
@@ -121,6 +128,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_llm.add_argument("--limit", type=int, default=None, help="Optional cap on messages to process in this run")
     p_llm.add_argument("--dry-run", action="store_true", help="Print candidate counts without calling the LLM")
+    p_llm.add_argument(
+        "--think",
+        action="store_true",
+        help="Enable chain-of-thought thinking mode on Qwen3.5/3.6/4 (slower; disabled by default for fast JSON)",
+    )
     p_llm.add_argument(
         "--allow-remote",
         action="store_true",
@@ -260,6 +272,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "extract-llm":
+        if args.list_models:
+            print(format_model_presets())
+            return 0
         res = run_local_llm_extraction(
             args.subreddit,
             settings,
@@ -268,17 +283,19 @@ def main(argv: list[str] | None = None) -> int:
             symptoms_or_doses_only=not args.all_product_messages,
             limit=args.limit,
             dry_run=args.dry_run,
+            think=args.think,
             allow_remote=args.allow_remote,
         )
         remaining = max(0, res.candidate_messages - res.already_cached - res.processed_now)
-        est_min_7b = round((remaining * 1.5) / 60.0, 1)
-        est_min_14b = round((remaining * 3.0) / 60.0, 1)
+        preset = get_model_preset(res.model_name)
+        sec_per_msg = preset.est_seconds_per_msg if preset else 3.0
+        est_min = round((remaining * sec_per_msg) / 60.0, 1)
         mode_tag = "[DRY RUN] " if args.dry_run else ""
         print(
             f"{mode_tag}r/{res.subreddit} ({res.model_name}): "
             f"candidates={res.candidate_messages}, already_cached={res.already_cached}, "
             f"processed_now={res.processed_now}, failed={res.failed_count}, remaining={remaining} "
-            f"(est. 16GB GPU time: ~{est_min_7b} min on 7B / ~{est_min_14b} min on 14B)"
+            f"(est. 16GB/64GB time: ~{est_min} min at ~{sec_per_msg:.1f}s/msg)"
         )
         return 0
 

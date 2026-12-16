@@ -417,3 +417,32 @@ def test_verified_nas_backup_exports_duckdb_parquet_and_manifest(tmp_path: Path)
     assert manifest["table_counts"]["posts"] == 1
 
 
+def test_qwen_35b_a3b_model_presets_and_think_toggle() -> None:
+    from reddit_research.extract_llm import (
+        build_llm_request_body,
+        format_model_presets,
+        resolve_model_name,
+    )
+
+    assert resolve_model_name("qwen4-35b-a3b") == "qwen4:35b-a3b"
+    assert resolve_model_name("qwen35ba3b") == "qwen4:35b-a3b"
+    assert resolve_model_name("35b-a3b") == "qwen4:35b-a3b"
+    assert resolve_model_name("qwen3.6-35b-a3b") == "qwen3.6:35b-a3b"
+    assert resolve_model_name("qwen3.5-35b-a3b") == "qwen3.5:35b-a3b"
+    assert resolve_model_name("qwen3.5:35b-a3b-q3_K_M") == "qwen3.5:35b-a3b-q3_K_M"
+
+    # Qwen 35B-A3B disables thinking by default for fast JSON extraction; --think re-enables it
+    body_default = build_llm_request_body("Took 2mg reta", "", model_name="qwen4-35b-a3b", think=False)
+    assert body_default["model"] == "qwen4:35b-a3b"
+    assert body_default["think"] is False
+
+    body_think = build_llm_request_body("Took 2mg reta", "", model_name="qwen4-35b-a3b", think=True)
+    assert "think" not in body_think
+
+    listing = format_model_presets()
+    assert "qwen4-35b-a3b" in listing
+    assert "qwen3.6-35b-a3b" in listing
+    assert "qwen3.5-35b-a3b" in listing
+
+
+
