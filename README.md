@@ -38,6 +38,8 @@ If you are new to data pipelines, Reddit archives, or statistics, read these in 
    Real failure modes caught in our 5,530-message pilot (mega-lists, lab values, confounding by indication) and the exact fixes applied.
 8. **[08 — Local Qwen Setup & 16 GB / 64 GB Sizing Guide](docs/08-local-qwen-guide.md)**  
    Step-by-step guide to running `qwen2.5:14b` or `qwen2.5:7b` locally on your own hardware at £0 cost for a full multi-year run.
+9. **[09 — Windows 11 Home Full-Run & `R:` NAS Backup Guide](docs/09-windows11-home-full-run-guide.md)**  
+   Copy-paste PowerShell walkthrough for running the aligned Jul 2021 → Dec 2026 annual backfill on Windows 11, backing up verified snapshots to `R:\`, and running Local Qwen.
 
 ---
 
@@ -63,7 +65,14 @@ reddit-research compare --subreddits biohacking Biohackers --out reports/compari
 reddit-research dashboard --subreddits biohacking Biohackers --out reports/dashboard.html
 ```
 
-### 4. Optional Stage B: Upgrade accuracy with Local Qwen (£0 on 16 GB / 64 GB box)
+### 4. Multi-year annual backfill & verified NAS backup (Windows 11 / `R:\`)
+```powershell
+reddit-research backfill --subreddits biohacking Biohackers --year 2026 --backup-dest R:\Reddit-research-backups
+reddit-research backfill --status
+reddit-research backup --dest R:\Reddit-research-backups --tag manual_snapshot
+```
+
+### 5. Optional Stage B: Upgrade accuracy with Local Qwen (£0 on 16 GB / 64 GB box)
 ```bash
 # Check exact candidate count & GPU runtime estimate first (calls nothing):
 reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b --dry-run

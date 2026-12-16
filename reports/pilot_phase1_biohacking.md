@@ -1,6 +1,6 @@
 # Biohacking Analysis Report — `r/biohacking`
 
-*Generated: 2026-12-15 23:54 UTC | Filter: `all experience types` | External API Cost: **£0.00***
+*Generated: 2026-12-16 11:41 UTC | Filter: `all experience types` | External API Cost: **£0.00***
 
 > **How to read this report:** Every count below is deduplicated by **anonymised unique user** so one repetitive commenter cannot skew the numbers. Reddit posts reflect self-reported community signals—not medical advice or clinical incidence rates.
 
@@ -45,32 +45,32 @@
 
 | Product | Category | Unique Users | Total Mentions | First-Hand | Direct (vs. Parent Context) |
 |---|---|---:|---:|---:|---:|
-| `retatrutide` | `peptide_glp1` | 658 | 977 | 125 | 47% |
-| `tirzepatide` | `peptide_glp1` | 129 | 152 | 37 | 74% |
-| `trt_testosterone` | `hormone` | 91 | 165 | 12 | 36% |
-| `ghk_cu` | `peptide_healing` | 90 | 116 | 25 | 62% |
-| `hgh` | `hormone` | 79 | 116 | 6 | 45% |
-| `tesamorelin` | `peptide_gh` | 76 | 94 | 13 | 84% |
-| `ipamorelin` | `peptide_gh` | 67 | 85 | 14 | 71% |
-| `mots_c` | `peptide_mito` | 64 | 72 | 9 | 79% |
+| `retatrutide` | `peptide_glp1` | 658 | 977 | 138 | 47% |
+| `tirzepatide` | `peptide_glp1` | 129 | 152 | 41 | 74% |
+| `trt_testosterone` | `hormone` | 91 | 165 | 16 | 36% |
+| `ghk_cu` | `peptide_healing` | 90 | 116 | 27 | 62% |
+| `hgh` | `hormone` | 79 | 116 | 7 | 45% |
+| `tesamorelin` | `peptide_gh` | 76 | 94 | 14 | 84% |
+| `ipamorelin` | `peptide_gh` | 67 | 85 | 15 | 71% |
+| `mots_c` | `peptide_mito` | 64 | 72 | 11 | 79% |
 | `cjc_1295` | `peptide_gh` | 43 | 49 | 11 | 82% |
 | `bpc_157` | `peptide_healing` | 36 | 38 | 7 | 95% |
 | `semaglutide` | `peptide_glp1` | 35 | 44 | 9 | 80% |
-| `ss_31` | `peptide_mito` | 28 | 28 | 10 | 96% |
-| `kpv` | `peptide_healing` | 26 | 28 | 5 | 100% |
-| `nad_precursors` | `longevity` | 26 | 27 | 8 | 89% |
+| `ss_31` | `peptide_mito` | 28 | 28 | 11 | 96% |
+| `kpv` | `peptide_healing` | 26 | 28 | 6 | 100% |
+| `nad_precursors` | `longevity` | 26 | 27 | 9 | 89% |
 | `semax` | `peptide_neuro` | 24 | 28 | 6 | 93% |
 | `tb_500` | `peptide_healing` | 20 | 21 | 4 | 95% |
-| `glutathione` | `antioxidant` | 19 | 25 | 0 | 52% |
+| `glutathione` | `antioxidant` | 19 | 25 | 1 | 52% |
 | `selank` | `peptide_neuro` | 16 | 18 | 4 | 89% |
 | `glow_klow_blend` | `peptide_healing` | 16 | 17 | 2 | 65% |
 | `creatine` | `amino_acid` | 14 | 18 | 2 | 89% |
 | `hcg` | `hormone` | 12 | 15 | 3 | 67% |
 | `cagrilintide` | `peptide_glp1` | 10 | 10 | 3 | 80% |
 | `vitamin_d` | `vitamin` | 10 | 10 | 2 | 90% |
-| `caffeine` | `stimulant` | 10 | 10 | 1 | 90% |
+| `caffeine` | `stimulant` | 10 | 10 | 2 | 90% |
 | `melanotan_2` | `peptide_other` | 9 | 12 | 4 | 83% |
-| `zinc` | `mineral` | 9 | 9 | 2 | 100% |
+| `zinc` | `mineral` | 9 | 9 | 3 | 100% |
 | `electrolytes` | `mineral` | 9 | 9 | 3 | 89% |
 | `sermorelin` | `peptide_gh` | 8 | 8 | 4 | 100% |
 | `magnesium` | `mineral` | 8 | 8 | 1 | 88% |
@@ -173,38 +173,36 @@
 
 | Product | Side Effect | Unique Users | Single-Agent Users | ROR | 95% CI |
 |---|---|---:|---:|---:|---|
-| `ghk_cu` | `hair_loss` | 3 | 0 | **85.27** | 4.36 – 1666.44 |
-| `mots_c` | `fatigue_lethargy` | 3 | 0 | **3.83** | 1.07 – 13.66 |
-| `retatrutide` | `nausea_vomiting` | 13 | 7 | **3.51** | 0.79 – 15.66 |
+| `retatrutide` | `nausea_vomiting` | 13 | 7 | **14.69** | 0.87 – 247.89 |
+| `mots_c` | `fatigue_lethargy` | 3 | 0 | **4.10** | 1.14 – 14.76 |
 | `retatrutide` | `diarrhea_gi_upset` | 10 | 6 | **2.69** | 0.59 – 12.35 |
 | `retatrutide` | `headache` | 5 | 2 | **2.68** | 0.31 – 23.00 |
-| `retatrutide` | `elevated_heart_rate` | 4 | 1 | **2.14** | 0.24 – 19.20 |
-| `retatrutide` | `anhedonia_blunting` | 4 | 1 | **2.14** | 0.24 – 19.20 |
 | `retatrutide` | `food_aversion_too_suppressed` | 4 | 4 | **2.14** | 0.24 – 19.20 |
-| `retatrutide` | `anxiety_jitters` | 3 | 3 | **1.60** | 0.17 – 15.45 |
-| `retatrutide` | `fatigue_lethargy` | 10 | 3 | **0.66** | 0.26 – 1.69 |
+| `retatrutide` | `anhedonia_blunting` | 4 | 1 | **2.14** | 0.24 – 19.20 |
+| `retatrutide` | `elevated_heart_rate` | 4 | 1 | **2.14** | 0.24 – 19.20 |
+| `retatrutide` | `fatigue_lethargy` | 10 | 3 | **0.76** | 0.29 – 2.01 |
 
 ## 10. Perceived Benefits Mentioned (Context)
 
 | Product | Perceived Benefit | Unique Users |
 |---|---|---:|
-| `retatrutide` | `weight_fat_loss` | 39 |
-| `retatrutide` | `food_noise_reduction` | 30 |
-| `tirzepatide` | `food_noise_reduction` | 11 |
-| `tirzepatide` | `weight_fat_loss` | 9 |
-| `semaglutide` | `food_noise_reduction` | 4 |
-| `semaglutide` | `weight_fat_loss` | 4 |
+| `retatrutide` | `weight_fat_loss` | 35 |
+| `retatrutide` | `food_noise_reduction` | 25 |
+| `tirzepatide` | `food_noise_reduction` | 8 |
+| `tirzepatide` | `weight_fat_loss` | 7 |
 | `ghk_cu` | `weight_fat_loss` | 4 |
-| `mots_c` | `weight_fat_loss` | 4 |
-| `ghk_cu` | `skin_hair_improvement` | 3 |
-| `tesamorelin` | `weight_fat_loss` | 3 |
+| `semaglutide` | `weight_fat_loss` | 4 |
 | `ipamorelin` | `weight_fat_loss` | 3 |
+| `tesamorelin` | `weight_fat_loss` | 3 |
 | `mots_c` | `food_noise_reduction` | 3 |
-| `cjc_1295` | `weight_fat_loss` | 3 |
+| `mots_c` | `weight_fat_loss` | 3 |
 | `nad_precursors` | `more_energy` | 3 |
-| `creatine` | `weight_fat_loss` | 2 |
-| `ss_31` | `weight_fat_loss` | 2 |
+| `cjc_1295` | `weight_fat_loss` | 3 |
+| `semaglutide` | `food_noise_reduction` | 3 |
 | `ss_31` | `more_energy` | 2 |
-| `intermittent_fasting` | `food_noise_reduction` | 2 |
-| `cagrilintide` | `food_noise_reduction` | 2 |
-| `ipamorelin` | `food_noise_reduction` | 2 |
+| `cjc_1295` | `food_noise_reduction` | 2 |
+| `ss_31` | `weight_fat_loss` | 2 |
+| `ghk_cu` | `skin_hair_improvement` | 2 |
+| `trt_testosterone` | `weight_fat_loss` | 2 |
+| `creatine` | `weight_fat_loss` | 2 |
+| `bpc_157` | `weight_fat_loss` | 2 |
