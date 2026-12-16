@@ -37,32 +37,35 @@ If you are new to data pipelines, Reddit archives, or statistics, read these in 
 7. **[07 — Phase 1 Pilot Accuracy Audit & Scorecard](docs/07-pilot-audit-scorecard.md)**  
    Real failure modes caught in our 5,530-message pilot (mega-lists, lab values, confounding by indication) and the exact fixes applied.
 8. **[08 — Local Qwen Setup & 16 GB / 64 GB Sizing Guide](docs/08-local-qwen-guide.md)**  
-   Step-by-step guide to running `qwen2.5:14b` or `qwen2.5:7b` locally on your own hardware at £0 cost for a full multi-year run.
+   Step-by-step guide to running `qwen4:35b-a3b`, `qwen3.6:35b-a3b`, `qwen3.5:35b-a3b`, `qwen2.5:14b`, or `qwen2.5:7b` locally on your own hardware at £0 cost.
 9. **[09 — Windows 11 Home Full-Run & `R:` NAS Backup Guide](docs/09-windows11-home-full-run-guide.md)**  
    Copy-paste PowerShell walkthrough for running the aligned Jul 2021 → Dec 2026 annual backfill on Windows 11, backing up verified snapshots to `R:\`, and running Local Qwen.
 
 ---
 
-## Quick Start (Run a Free Pilot Locally)
+## Quick Start (Windows 11 PowerShell — Primary Setup)
 
 ### 1. Set up Python environment (one-time)
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
+
+**Windows 11 (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 ```
+*(If PowerShell says script execution is disabled on `Activate.ps1`, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, then re-run `.\.venv\Scripts\Activate.ps1`. On **Linux / macOS**, use `python3 -m venv .venv` and `source .venv/bin/activate` instead.)*
 
 ### 2. Run the automated self-checks (tests)
-```bash
+```powershell
 pytest
 ```
 
 ### 3. Download, load, extract & analyse (100% free)
-```bash
+```powershell
 reddit-research run-pilot --subreddit biohacking --days 30 --max-posts 300 --max-comments 1500
 reddit-research run-pilot --subreddit Biohackers --days 30 --max-posts 300 --max-comments 1500
-reddit-research compare --subreddits biohacking Biohackers --out reports/comparison.md
-reddit-research dashboard --subreddits biohacking Biohackers --out reports/dashboard.html
+reddit-research compare --subreddits biohacking Biohackers --out reports\comparison.md
+reddit-research dashboard --subreddits biohacking Biohackers --out reports\dashboard.html
 ```
 
 ### 4. Multi-year annual backfill & verified NAS backup (Windows 11 / `R:\`)
@@ -73,13 +76,16 @@ reddit-research backup --dest R:\Reddit-research-backups --tag manual_snapshot
 ```
 
 ### 5. Optional Stage B: Upgrade accuracy with Local Qwen (£0 on 16 GB / 64 GB box)
-```bash
+```powershell
+# List all built-in Qwen presets (including 35B-A3B MoE & 14B/7B):
+reddit-research extract-llm --list-models
+
 # Check exact candidate count & GPU runtime estimate first (calls nothing):
-reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b --dry-run
+reddit-research extract-llm --subreddit biohacking --model qwen4-35b-a3b --dry-run
 
 # Run resumable local Qwen extraction & apply clean causal results:
-reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b
-reddit-research apply-llm --subreddit biohacking --model qwen2.5:14b
+reddit-research extract-llm --subreddit biohacking --model qwen4-35b-a3b
+reddit-research apply-llm --subreddit biohacking --model qwen4-35b-a3b
 ```
 
 ---
