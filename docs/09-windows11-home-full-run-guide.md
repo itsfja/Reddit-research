@@ -116,28 +116,31 @@ Double-click `reports\dashboard_full_2021_2026.html` in Windows Explorer to open
 Once Stage A has filtered the full multi-year archive down to only the ~10–15% of messages that mention a product + dose or symptom:
 
 ### Step 1: Install Ollama for Windows & pull Qwen
-Download and install Ollama from [ollama.com/download/windows](https://ollama.com/download/windows), then in PowerShell:
+Download and install the latest Ollama (v0.40.21+ for Qwen4) from [ollama.com/download/windows](https://ollama.com/download/windows), then in PowerShell:
 ```powershell
-# Recommended for overnight runs on 16 GB VRAM:
-ollama pull qwen2.5:14b
+# List all built-in presets & memory notes:
+reddit-research extract-llm --list-models
 
-# Or faster option if you have 30,000+ pre-filtered candidates:
-ollama pull qwen2.5:7b
+# Option A: Qwen 35B-A3B MoE (uses 16 GB VRAM + partial 64 GB RAM offload; think=false by default):
+ollama pull qwen4:35b-a3b      # or qwen3.6:35b-a3b / qwen3.5:35b-a3b
+
+# Option B: Dense 14B (fits 100% inside 16 GB VRAM, zero CPU spill):
+ollama pull qwen2.5:14b
 ```
 
 ### Step 2: Dry-run first to see exact candidate counts & GPU time estimate
 ```powershell
-reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b --dry-run
-reddit-research extract-llm --subreddit Biohackers --model qwen2.5:14b --dry-run
+reddit-research extract-llm --subreddit biohacking --model qwen4-35b-a3b --dry-run
+reddit-research extract-llm --subreddit Biohackers --model qwen4-35b-a3b --dry-run
 ```
 
 ### Step 3: Run resumable Local Qwen extraction & apply clean causal results
 ```powershell
-reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b
-reddit-research apply-llm --subreddit biohacking --model qwen2.5:14b
+reddit-research extract-llm --subreddit biohacking --model qwen4-35b-a3b
+reddit-research apply-llm --subreddit biohacking --model qwen4-35b-a3b
 
-reddit-research extract-llm --subreddit Biohackers --model qwen2.5:14b
-reddit-research apply-llm --subreddit Biohackers --model qwen2.5:14b
+reddit-research extract-llm --subreddit Biohackers --model qwen4-35b-a3b
+reddit-research apply-llm --subreddit Biohackers --model qwen4-35b-a3b
 ```
 
 ### Step 4: Back up your Qwen-enriched DuckDB to `R:` & rebuild the final dashboard!

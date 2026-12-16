@@ -1,78 +1,84 @@
 # 08 — Running Local Qwen on Your 16 GB VRAM / 64 GB RAM Machine (£0 Cost)
 
-This guide is written specifically for running **Qwen locally** on a **16 GB VRAM / 64 GB RAM** box (desktop GPU or Proxmox GPU passthrough) so you get near-human extraction quality across a full multi-year Reddit archive with **£0.00 API spend**.
+This guide is written specifically for running **Qwen locally** on a **16 GB VRAM / 64 GB RAM** box (Windows 11 or Linux) so you get near-human extraction quality across a full multi-year Reddit archive with **£0.00 API spend**.
 
 ---
 
 ## 1. Why Run Local Qwen Only as "Stage B"?
 
-Running an LLM on *every single* Reddit comment is wasteful — 65–75% of comments are jokes, *"thanks!"*, shipping questions, or off-topic chat.
+Running an LLM on *every single* Reddit comment is wasteful — 80–90% of comments are jokes, *"thanks!"*, shipping questions, or off-topic chat.
 
 Our pipeline already runs **Stage A (free rule engine)** in seconds to tag candidate messages. When you run `reddit-research extract-llm`:
-- By default (`--symptoms-or-doses-only`), Qwen **only reads messages that matched a tracked product AND a dose or symptom** (typically **~15–25%** of the whole archive!).
-- That cuts runtime by **4× to 6×** while focusing Qwen's brainpower on the exact two jobs where rules struggle most:
-  1. Separating **pre-existing indications** (*"I have terrible anxiety so I'm trying Selank"*) from **true side effects** (*"Selank gave me anxiety"*).
+- By default (`--symptoms-or-doses-only`), Qwen **only reads messages that matched a tracked product AND a dose or symptom** (our pilot showed **~10.8%** of raw messages!).
+- That cuts GPU runtime by **~8×–9×** while focusing Qwen on the exact two jobs where rules struggle most:
+  1. Separating **pre-existing indications** (*"I have terrible anxiety so I'm trying Selank"*, *"GHK-Cu for hair thinning"*) from **true side effects** (*"Retatrutide gave me nausea"*).
   2. Attributing doses & side effects cleanly inside multi-product stacks.
 
 ---
 
-## 2. Which Qwen Model Fits 16 GB VRAM Best?
+## 2. Built-In Qwen Model Presets (Including Qwen 35B-A3B MoE!)
 
-All models below fit **100% inside 16 GB VRAM** (no slow CPU spilling — your 64 GB RAM stays free for DuckDB and OS!):
+Run `reddit-research extract-llm --list-models` anytime to see every built-in preset. You can pass **either** a friendly preset alias (`--model qwen4-35b-a3b` or `--model 35ba3b`) **or** any raw Ollama tag (`--model qwen3.5:35b-a3b-q4_K_M`).
 
-| Model (Ollama tag) | Quantized VRAM | Speed on 16 GB GPU (typical) | Accuracy on Biohacking JSON | Best Use Case |
-|---|---:|---:|---|---|
-| **`qwen2.5:7b`** (or `qwen3:8b` non-thinking) | ~5–6 GB | ~70–120 tok/s (~1.5s / msg) | Very good | **Full multi-year archive** (20k–100k pre-filtered messages) |
-| **`qwen2.5:14b`** *(Recommended default)* | ~9.5–11 GB | ~35–65 tok/s (~2.5–3.5s / msg) | **Excellent** (sharp on subtle causality & sarcasm) | **Pilots & 5k–25k pre-filtered messages** (overnight runs) |
+| Preset Alias | Ollama Tag | Architecture | Memory on 16 GB VRAM / 64 GB RAM | Est. Speed | Best For |
+|---|---|---|---|---:|---|
+| **`qwen4-35b-a3b`** *(also `35ba3b`)* | `qwen4:35b-a3b` | **MoE** (35B total / **3B active**) | ~21–22 GB active (36 GB download incl. disk n-gram table); spills ~6 GB cleanly into your 64 GB RAM *(needs Ollama ≥ 0.40.21)* | ~3.5s / msg | **Highest quality** nuance & causality on complex stacks |
+| **`qwen3.6-35b-a3b`** | `qwen3.6:35b-a3b` | **MoE** (35B total / **3B active**) | ~20–22 GB Q4_K_M; partial expert offload into 64 GB RAM stays brisk (~25–40 tok/s) | ~3.0s / msg | Strong agent/JSON extraction with MoE efficiency |
+| **`qwen3.5-35b-a3b`** | `qwen3.5:35b-a3b` | **MoE** (35B total / **3B active**) | ~20–22 GB Q4_K_M *(or Q3_K_M ~16–17 GB)* | ~3.0s / msg | Widely tested Qwen3.5 MoE option |
+| **`qwen2.5-14b`** *(default)* | `qwen2.5:14b` | Dense 14B | ~9.5–11 GB Q4_K_M (**100% inside 16 GB VRAM**, zero RAM spill) | ~3.0s / msg | Rock-solid full-GPU overnight runs |
+| **`qwen2.5-7b`** | `qwen2.5:7b` | Dense 7B | ~5–6 GB Q4_K_M (**100% inside 16 GB VRAM**) | ~1.5s / msg | Maximum throughput on 50k+ candidate runs |
 
-> **Tip if using Qwen3 (`qwen3:8b` / `qwen3:14b`):** Disable chain-of-thought thinking mode (`ollama run` / API non-thinking mode) for bulk extraction — thinking tokens can slow throughput by 4× without improving simple JSON extraction. Our `extract_llm.py` automatically strips `<think>...</think>` blocks if they appear.
-
----
-
-## 3. Realistic Full-Run Time Estimates (16 GB VRAM)
-
-Assuming **~180 output tokens** per extracted JSON response and **Stage-A pre-filtering** (`~20%` of raw comments need LLM inspection):
-
-| Raw Subreddit Messages | Stage-A Candidates for Qwen | `qwen2.5:7b` (~1.5s / msg) | `qwen2.5:14b` (~3.0s / msg) | External Cost |
-|---:|---:|---:|---:|---:|
-| **5,500** *(current pilot)* | ~900 | **~22 minutes** | **~45 minutes** | **£0.00** |
-| **50,000** *(~1 year)* | ~9,000 | **~3.7 hours** | **~7.5 hours** *(1 overnight run)* | **£0.00** |
-| **250,000** *(multi-year)* | ~45,000 | **~18 hours** | **~37 hours** *(2 nights)* | **£0.00** |
-
-*Because every message is checkpointed immediately to DuckDB (`llm_extractions` table), you can press `Ctrl+C` anytime, turn off the PC, and resume right where you left off the next night.*
+### Plain-English Note on MoE (`35B-A3B`) With 16 GB VRAM + 64 GB RAM
+- **Memory follows the `35B` total; speed follows the `3B` active.**
+- Because only 3B parameters fire per token, spilling ~5–7 GB of inactive experts into your fast 64 GB system RAM stays surprisingly brisk (~25–40 tok/s) — *unlike* a dense 32B model which crawls when spilled.
+- **Thinking mode is disabled by default (`think: false`):** Qwen 3.5 / 3.6 / 4 35B-A3B enable long chain-of-thought reasoning by default, which can slow bulk JSON extraction by 4×. Our `extract_llm.py` automatically sends `think: false` (and strips any `<think>...</think>` blocks) unless you explicitly pass `--think`.
 
 ---
 
-## 4. Step-by-Step Setup (Copy & Paste)
+## 3. Realistic Full-Run Time Estimates (16 GB VRAM / 64 GB RAM)
 
-### Step 1: Install Ollama & pull Qwen (on your 16 GB / 64 GB machine)
-```bash
-# Install Ollama (Linux)
-curl -fsSL https://ollama.com/install.sh | sh
+Using our real pilot filter rate (**~11%** of raw messages become Stage-B candidates):
 
-# Pull Qwen 2.5 14B (fits comfortably in 16 GB VRAM)
+| Raw Subreddit Messages | Stage-B Candidates (~11%) | `qwen2.5-7b` (~1.5s) | `qwen2.5-14b` / `qwen3.6-35b-a3b` (~3.0s) | `qwen4-35b-a3b` (~3.5s) | External Cost |
+|---:|---:|---:|---:|---:|---:|
+| **5,530** *(pilot)* | ~600 | **~15 min** | **~30 min** | **~35 min** | **£0.00** |
+| **50,000** *(~1 year)* | ~5,500 | **~2.3 hrs** | **~4.6 hrs** | **~5.3 hrs** | **£0.00** |
+| **250,000** *(multi-year)* | ~27,500 | **~11.5 hrs** | **~23 hrs** | **~27 hrs** | **£0.00** |
+
+*Every message is checkpointed immediately to DuckDB (`llm_extractions` table) — press `Ctrl+C` anytime, shut down Windows, and resume cleanly the next evening.*
+
+---
+
+## 4. Step-by-Step Commands (Copy & Paste)
+
+### Step 1: Pull your chosen Qwen model in Ollama
+```powershell
+# Example A: Qwen4 35B-A3B (requires Ollama 0.40.21+)
+ollama pull qwen4:35b-a3b
+
+# Example B: Qwen3.6 or Qwen3.5 35B-A3B
+ollama pull qwen3.6:35b-a3b
+ollama pull qwen3.5:35b-a3b
+
+# Example C: Dense 14B (fits 100% in 16 GB VRAM)
 ollama pull qwen2.5:14b
 ```
-*(If Ollama runs on another machine on your home LAN, e.g., a Proxmox VM at `192.168.1.50`, start Ollama with `OLLAMA_HOST=0.0.0.0:11434` and pass `--endpoint http://192.168.1.50:11434/v1/chat/completions`.)*
 
-### Step 2: Dry-run first (see exact candidate count — calls nothing)
-```bash
-reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b --dry-run
+### Step 2: Inspect presets & dry-run candidate count (calls nothing)
+```powershell
+reddit-research extract-llm --list-models
+reddit-research extract-llm --subreddit biohacking --model qwen4-35b-a3b --dry-run
 ```
 
-### Step 3: Test on 50 messages first
-```bash
-reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b --limit 50
-```
-
-### Step 4: Run the rest (auto-resumes) & apply Qwen's clean results
-```bash
-reddit-research extract-llm --subreddit biohacking --model qwen2.5:14b
-reddit-research apply-llm --subreddit biohacking --model qwen2.5:14b
+### Step 3: Smoke-test 50 messages first, then run & apply
+```powershell
+reddit-research extract-llm --subreddit biohacking --model qwen4-35b-a3b --limit 50
+reddit-research extract-llm --subreddit biohacking --model qwen4-35b-a3b
+reddit-research apply-llm --subreddit biohacking --model qwen4-35b-a3b
 
 # Regenerate Markdown reports & interactive HTML dashboard with Qwen's upgraded data!
-reddit-research analyze --subreddit biohacking --out reports/qwen_biohacking.md
-reddit-research dashboard --subreddits biohacking Biohackers --out reports/dashboard_qwen.html
+reddit-research analyze --subreddit biohacking --out reports\qwen_biohacking.md
+reddit-research dashboard --subreddits biohacking Biohackers --out reports\dashboard_qwen.html
 ```
 
 ---

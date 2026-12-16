@@ -43,6 +43,107 @@ DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1/chat/completions"
 DEFAULT_QWEN_MODEL = "qwen2.5:14b"
 
 
+@dataclass(frozen=True)
+class ModelPreset:
+    alias: str
+    ollama_tag: str
+    architecture: str
+    memory_note: str
+    est_seconds_per_msg: float
+    supports_thinking_toggle: bool
+    notes: str
+
+
+LOCAL_MODEL_PRESETS: dict[str, ModelPreset] = {
+    "qwen4-35b-a3b": ModelPreset(
+        alias="qwen4-35b-a3b",
+        ollama_tag="qwen4:35b-a3b",
+        architecture="MoE 35B total / 3B active",
+        memory_note="~21-22 GB active (36 GB download incl. disk n-gram table); spills cleanly into 64 GB RAM on 16 GB GPU",
+        est_seconds_per_msg=3.5,
+        supports_thinking_toggle=True,
+        notes="Flagship Dec 2026 Qwen4 MoE (requires Ollama >= 0.40.21); think=false default keeps JSON extraction fast",
+    ),
+    "qwen3.6-35b-a3b": ModelPreset(
+        alias="qwen3.6-35b-a3b",
+        ollama_tag="qwen3.6:35b-a3b",
+        architecture="MoE 35B total / 3B active",
+        memory_note="~20-22 GB Q4_K_M; partial expert offload to 64 GB RAM stays brisk (~25-40 tok/s) on 16 GB GPU",
+        est_seconds_per_msg=3.0,
+        supports_thinking_toggle=True,
+        notes="Strong agent/JSON MoE; think=false default avoids long reasoning chains",
+    ),
+    "qwen3.5-35b-a3b": ModelPreset(
+        alias="qwen3.5-35b-a3b",
+        ollama_tag="qwen3.5:35b-a3b",
+        architecture="MoE 35B total / 3B active",
+        memory_note="~20-22 GB Q4_K_M (or Q3_K_M ~16-17 GB); runs well on 16 GB VRAM + 64 GB RAM",
+        est_seconds_per_msg=3.0,
+        supports_thinking_toggle=True,
+        notes="Widely deployed Qwen3.5 MoE; think=false default keeps extraction fast",
+    ),
+    "qwen2.5-14b": ModelPreset(
+        alias="qwen2.5-14b",
+        ollama_tag="qwen2.5:14b",
+        architecture="Dense 14B",
+        memory_note="~9.5-11 GB Q4_K_M (fits 100% inside 16 GB VRAM)",
+        est_seconds_per_msg=3.0,
+        supports_thinking_toggle=False,
+        notes="Zero CPU offload on 16 GB GPU; rock-solid overnight default",
+    ),
+    "qwen2.5-7b": ModelPreset(
+        alias="qwen2.5-7b",
+        ollama_tag="qwen2.5:7b",
+        architecture="Dense 7B",
+        memory_note="~5-6 GB Q4_K_M (fits 100% inside 16 GB VRAM)",
+        est_seconds_per_msg=1.5,
+        supports_thinking_toggle=False,
+        notes="Fastest full-GPU throughput for huge 50k+ candidate archives",
+    ),
+}
+
+# Shorthand aliases users commonly type
+_MODEL_SHORTHANDS: dict[str, str] = {
+    "qwen35ba3b": "qwen4-35b-a3b",
+    "qwen-35b-a3b": "qwen4-35b-a3b",
+    "35b-a3b": "qwen4-35b-a3b",
+    "35ba3b": "qwen4-35b-a3b",
+}
+
+
+def resolve_model_name(model_or_alias: str) -> str:
+    """Resolve a friendly preset name (e.g. 'qwen4-35b-a3b' or '35ba3b') to its Ollama model tag."""
+    key = model_or_alias.strip().lower()
+    if key in _MODEL_SHORTHANDS:
+        key = _MODEL_SHORTHANDS[key]
+    if key in LOCAL_MODEL_PRESETS:
+        return LOCAL_MODEL_PRESETS[key].ollama_tag
+    return model_or_alias.strip()
+
+
+def get_model_preset(model_or_alias: str) -> ModelPreset | None:
+    """Look up preset metadata by alias or resolved Ollama tag."""
+    resolved = resolve_model_name(model_or_alias).lower()
+    for preset in LOCAL_MODEL_PRESETS.values():
+        if preset.alias == resolved or preset.ollama_tag.lower() == resolved:
+            return preset
+    return None
+
+
+def format_model_presets() -> str:
+    """Format a plain-English table of built-in local Qwen presets for CLI output."""
+    lines = [
+        "=== Built-In Local Qwen Model Presets (£0 on Your 16 GB VRAM / 64 GB RAM Machine) ===",
+        "(You can pass either the preset alias OR any raw Ollama tag to --model)\n",
+    ]
+    for p in LOCAL_MODEL_PRESETS.values():
+        lines.append(f"  {p.alias:16s} -> ollama pull {p.ollama_tag}")
+        lines.append(f"    Arch:   {p.architecture} (~{p.est_seconds_per_msg:.1f}s/msg est.)")
+        lines.append(f"    Memory: {p.memory_note}")
+        lines.append(f"    Notes:  {p.notes}\n")
+    return "\n".join(lines)
+
+
 class LLMMention(BaseModel):
     product_raw: str = Field(..., description="Product/peptide/supplement name as written")
     experience_type: Literal["first_hand", "second_hand", "question", "general"] = "general"
@@ -130,7 +231,7 @@ def is_local_or_lan_url(url: str) -> bool:
 def _strip_json_fences(raw_text: str) -> str:
     """Clean accidental markdown fences or <think>...</think> blocks from local models."""
     text = raw_text.strip()
-    # Strip Qwen3 reasoning tags if thinking mode was left on
+    # Strip Qwen3/3.5/3.6/4 reasoning tags if thinking mode was left on
     if "</think>" in text:
         text = text.split("</think>", 1)[-1].strip()
     if text.startswith("```"):
@@ -143,13 +244,48 @@ def _strip_json_fences(raw_text: str) -> str:
     return text
 
 
+def build_llm_request_body(
+    message_text: str,
+    context_text: str,
+    *,
+    model_name: str = DEFAULT_QWEN_MODEL,
+    think: bool = False,
+) -> dict[str, Any]:
+    """Construct the OpenAI-compatible JSON body for Ollama/vLLM local extraction."""
+    resolved = resolve_model_name(model_name)
+    user_prompt = (
+        f"Parent Context (for resolving 'it'/'this' only):\n{context_text[:450] if context_text else '(none)'}\n\n"
+        f"Message to extract from:\n{message_text[:1800]}"
+    )
+
+    body: dict[str, Any] = {
+        "model": resolved,
+        "temperature": 0.0,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    # For Qwen3/3.5/3.6/4 thinking models (like 35B-A3B), pass think=False by default
+    # so extraction stays fast instead of emitting long chain-of-thought reasoning.
+    preset = get_model_preset(resolved)
+    is_thinking_family = (preset and preset.supports_thinking_toggle) or any(
+        resolved.lower().startswith(p) for p in ("qwen3", "qwen4")
+    )
+    if is_thinking_family and not think:
+        body["think"] = False
+    return body
+
+
 def call_local_llm(
     message_text: str,
     context_text: str,
     *,
     endpoint: str = DEFAULT_LOCAL_ENDPOINT,
     model_name: str = DEFAULT_QWEN_MODEL,
-    timeout_seconds: int = 90,
+    timeout_seconds: int = 120,
+    think: bool = False,
     allow_remote: bool = False,
 ) -> LLMExtractionPayload:
     """Send a single message + short parent context to a local OpenAI-compatible LLM."""
@@ -159,20 +295,7 @@ def call_local_llm(
             "Use a localhost/LAN Ollama or vLLM server, or pass --allow-remote only with explicit approval."
         )
 
-    user_prompt = (
-        f"Parent Context (for resolving 'it'/'this' only):\n{context_text[:450] if context_text else '(none)'}\n\n"
-        f"Message to extract from:\n{message_text[:1800]}"
-    )
-
-    body: dict[str, Any] = {
-        "model": model_name,
-        "temperature": 0.0,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
+    body = build_llm_request_body(message_text, context_text, model_name=model_name, think=think)
 
     req = urllib.request.Request(
         endpoint,
@@ -274,10 +397,12 @@ def run_local_llm_extraction(
     symptoms_or_doses_only: bool = True,
     limit: int | None = None,
     dry_run: bool = False,
+    think: bool = False,
     allow_remote: bool = False,
 ) -> LLMRunSummary:
     """Run resumable local LLM extraction over pre-filtered candidate messages."""
     sub_clean = subreddit.strip().lower().removeprefix("r/")
+    resolved_model = resolve_model_name(model_name)
     if not dry_run and not allow_remote and not is_local_or_lan_url(endpoint):
         raise ValueError(
             f"Refusing non-local endpoint {endpoint!r}. Local/LAN endpoints only under £0 spend policy."
@@ -286,14 +411,14 @@ def run_local_llm_extraction(
     total_candidates, already_cached, pending = get_candidate_messages(
         sub_clean,
         settings,
-        model_name=model_name,
+        model_name=resolved_model,
         symptoms_or_doses_only=symptoms_or_doses_only,
         limit=limit,
     )
     if dry_run:
         return LLMRunSummary(
             subreddit=sub_clean,
-            model_name=model_name,
+            model_name=resolved_model,
             candidate_messages=total_candidates,
             already_cached=already_cached,
             processed_now=0,
@@ -312,7 +437,8 @@ def run_local_llm_extraction(
                     text,
                     context_text,
                     endpoint=endpoint,
-                    model_name=model_name,
+                    model_name=resolved_model,
+                    think=think,
                     allow_remote=allow_remote,
                 )
                 conn.execute(
@@ -321,7 +447,7 @@ def run_local_llm_extraction(
                     (message_id, subreddit, model_name, extracted_json, processed_utc)
                     VALUES (?, ?, ?, ?, ?)
                     """,
-                    [msg_id, sub_clean, model_name, payload.model_dump_json(), int(time.time())],
+                    [msg_id, sub_clean, resolved_model, payload.model_dump_json(), int(time.time())],
                 )
                 processed += 1
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValidationError, KeyError):
@@ -331,7 +457,7 @@ def run_local_llm_extraction(
 
     return LLMRunSummary(
         subreddit=sub_clean,
-        model_name=model_name,
+        model_name=resolved_model,
         candidate_messages=total_candidates,
         already_cached=already_cached,
         processed_now=processed,
@@ -352,6 +478,7 @@ def apply_llm_extractions_to_tables(
     confounding-by-indication while keeping the exact same downstream analytics & dashboard.
     """
     sub_clean = subreddit.strip().lower().removeprefix("r/")
+    resolved_model = resolve_model_name(model_name)
     product_patterns, meta_map = load_product_catalog(settings.config_dir / "products.yaml")
     symptom_patterns = load_symptom_patterns(settings.config_dir / "symptoms.yaml")
 
@@ -367,7 +494,7 @@ def apply_llm_extractions_to_tables(
                 ON m.message_id = le.message_id AND m.subreddit = le.subreddit
             WHERE le.subreddit = ? AND le.model_name = ?
             """,
-            [sub_clean, model_name],
+            [sub_clean, resolved_model],
         ).fetchall()
 
         processed_ids = [r[0] for r in rows]
@@ -403,7 +530,7 @@ def apply_llm_extractions_to_tables(
                                     round(val, 4),
                                     unit,
                                     f"{mention.dose_value} {mention.dose_unit}",
-                                    f"llm:{model_name}",
+                                    f"llm:{resolved_model}",
                                     mention.experience_type,
                                 )
                             )
@@ -484,7 +611,7 @@ def apply_llm_extractions_to_tables(
 
     return LLMApplySummary(
         subreddit=sub_clean,
-        model_name=model_name,
+        model_name=resolved_model,
         extractions_read=len(rows),
         dose_events_written=len(dose_rows),
         symptom_mentions_written=len(sym_rows),
