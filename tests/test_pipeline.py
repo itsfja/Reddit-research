@@ -523,19 +523,95 @@ def test_retry_wait_honors_ratelimit_reset_header() -> None:
     assert _compute_retry_wait({"x-ratelimit-reset": "1797459720000"}, attempt=0, status_code=429) == 5.0
     assert _compute_retry_wait(None, attempt=6, status_code=429) == 60.0
 
-    # Progressive limit step-down: 100 -> 75 -> 50 -> 25 -> 10 and step-up back to 100
+    # Floored limit step-down: auto -> 100 -> 50 -> 50 (never shrinks below 50) and step-up back to auto
     from reddit_research.fetch import _extract_limit, _step_up_limit_value
 
-    u = "https://example.test/api?limit=100&sort=desc"
-    for expected in (75, 50, 25, 10, 10):
+    u = "https://example.test/api?limit=auto&sort=desc"
+    for expected in (100, 50, 50):
         u = _step_down_limit(u)
         assert _extract_limit(u) == expected
 
-    assert _step_up_limit_value(10, 100) == 25
-    assert _step_up_limit_value(25, 100) == 50
-    assert _step_up_limit_value(50, 100) == 75
-    assert _step_up_limit_value(75, 100) == 100
+    u_int = "https://example.test/api?limit=75&sort=desc"
+    u_int = _step_down_limit(u_int)
+    assert _extract_limit(u_int) == 50
+
+    assert _step_up_limit_value(50, "auto") == 100
+    assert _step_up_limit_value(100, "auto") == "auto"
+    assert _step_up_limit_value("auto", "auto") == "auto"
+    assert _step_up_limit_value(50, 100) == 100
     assert _step_up_limit_value(50, 75) == 75
+
+
+def test_fetch_uses_limit_auto_and_adapts_delay_on_retry(tmp_path: Path, monkeypatch) -> None:
+    from reddit_research import fetch as fetch_mod
+
+    settings = Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "test.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+        request_delay_seconds=1.5,
+        max_adaptive_delay_seconds=8.0,
+        page_limit="auto",
+    )
+    seen_urls: list[str] = []
+    slept: list[float] = []
+
+    def fake_sleep(sec: float) -> None:
+        slept.append(sec)
+
+    call_num = 0
+
+    def fake_get_json(url: str, _settings: Settings) -> dict:
+        nonlocal call_num
+        call_num += 1
+        seen_urls.append(url)
+        if call_num == 1:
+            # Simulate 1 retry that stepped limit auto -> 100 before succeeding
+            fetch_mod._LAST_RETRY_COUNT = 1
+            fetch_mod._LAST_USED_LIMIT = 100
+            return {
+                "data": [
+                    {"id": "c2", "subreddit": "biohackers", "author": "alice", "created_utc": 1500, "body": "p1"},
+                ]
+            }
+        fetch_mod._LAST_RETRY_COUNT = 0
+        fetch_mod._LAST_USED_LIMIT = 100
+        return {
+            "data": [
+                {"id": "c1", "subreddit": "biohackers", "author": "bob", "created_utc": 900, "body": "before"},
+            ]
+        }
+
+    monkeypatch.setattr(fetch_mod, "_http_get_json", fake_get_json)
+    monkeypatch.setattr(fetch_mod.time, "sleep", fake_sleep)
+
+    out = tmp_path / "out.jsonl"
+    fetch_mod.fetch_kind(
+        "biohackers",
+        "comments",
+        settings,
+        after_utc=1000,
+        before_utc=2000,
+        output_path=out,
+    )
+
+    assert "limit=auto" in seen_urls[0]  # First page asks Arctic Shift for limit=auto
+    assert "limit=100" in seen_urls[1]   # Held at 100 after retry (never dropped to 25/10)
+    assert slept == [3.0]                # Adaptive delay slowed 1.5s -> 3.0s after retry
+
+    # When a small explicit max_items (<100) is requested, use integer limit instead of 'auto'
+    seen_small: list[str] = []
+
+    def fake_get_small(url: str, _settings: Settings) -> dict:
+        seen_small.append(url)
+        return {"data": []}
+
+    monkeypatch.setattr(fetch_mod, "_http_get_json", fake_get_small)
+    fetch_mod.fetch_kind("biohackers", "comments", settings, max_items=25, output_path=tmp_path / "small.jsonl")
+    assert "limit=25" in seen_small[0]
 
 
 

@@ -81,9 +81,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_bf.add_argument(
         "--page-limit",
-        type=int,
-        default=100,
-        help="Starting Arctic Shift page size (10-100, default: 100; adapts down automatically on HTTP 422)",
+        type=str,
+        default="auto",
+        help="Starting Arctic Shift page size: 'auto' (100-1000 server-adaptive, default) or integer 50-100",
     )
     p_bf.add_argument("--force", action="store_true", help="Re-download months already marked completed")
     p_bf.add_argument("--status", action="store_true", help="Show completed backfill progress without downloading")
@@ -215,7 +215,14 @@ def main(argv: list[str] | None = None) -> int:
             print(format_backfill_status(args.subreddits, settings))
             return 0
 
-        settings.page_limit = max(10, min(100, args.page_limit))
+        raw_limit = str(args.page_limit).strip().lower()
+        if raw_limit == "auto":
+            settings.page_limit = "auto"
+        else:
+            try:
+                settings.page_limit = max(50, min(100, int(raw_limit)))
+            except ValueError as exc:
+                raise SystemExit(f"Invalid --page-limit {args.page_limit!r}: use 'auto' or an integer 50-100.") from exc
         years = [args.year] if args.year is not None else list(range(args.from_year, args.to_year + 1))
         max_p = None if args.max_posts_per_month == 0 else args.max_posts_per_month
         max_c = None if args.max_comments_per_month == 0 else args.max_comments_per_month
