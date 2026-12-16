@@ -29,8 +29,8 @@ class Settings(BaseModel):
     arctic_shift_base_url: str = "https://arctic-shift.photon-reddit.com/api"
     user_agent: str = "itsfja-reddit-research/0.1 (non-commercial research pilot)"
     request_timeout_seconds: int = 35
-    request_delay_seconds: float = 1.1  # Polite pacing between API pages
-    max_retries: int = 7
+    request_delay_seconds: float = 1.25  # Polite pacing for multi-hour unattended backfills
+    max_retries: int = 15  # Patiently rides out brief 2-10 min Arctic Shift load spikes
     page_limit: int = 100  # Arctic Shift max items per search page
 
     # Privacy salt for one-way username hashing.
