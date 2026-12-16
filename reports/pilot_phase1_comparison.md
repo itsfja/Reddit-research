@@ -1,6 +1,6 @@
 # Cross-Subreddit Comparison: `r/biohacking` vs. `r/biohackers`
 
-*Generated: 2026-12-15 23:54 UTC | External API Cost: **£0.00***
+*Generated: 2026-12-16 11:41 UTC | External API Cost: **£0.00***
 
 ## 1. Corpus Overview
 
@@ -20,7 +20,7 @@
 | `amino_acid` | 22 | 106 |
 | `peptide_mito` | 82 | 33 |
 | `stimulant` | 10 | 103 |
-| `vitamin` | 16 | 89 |
+| `vitamin` | 16 | 90 |
 | `mineral` | 26 | 79 |
 | `prescription` | 9 | 73 |
 | `longevity` | 30 | 40 |
@@ -35,8 +35,8 @@
 | `protein` | 3 | 12 |
 | `device` | 0 | 13 |
 | `adaptogen` | 1 | 7 |
+| `mushroom` | 0 | 7 |
 | `flavonoid` | 0 | 6 |
-| `mushroom` | 0 | 5 |
 
 ## 3. Top 10 Products per Subreddit
 
@@ -45,8 +45,8 @@
 | 1 | `retatrutide` (658) | `caffeine` (103) |
 | 2 | `tirzepatide` (129) | `retatrutide` (66) |
 | 3 | `trt_testosterone` (91) | `trt_testosterone` (64) |
-| 4 | `ghk_cu` (90) | `magnesium` (55) |
-| 5 | `hgh` (79) | `vitamin_d` (55) |
+| 4 | `ghk_cu` (90) | `vitamin_d` (56) |
+| 5 | `hgh` (79) | `magnesium` (55) |
 | 6 | `tesamorelin` (76) | `melatonin` (48) |
 | 7 | `ipamorelin` (67) | `hgh` (43) |
 | 8 | `mots_c` (64) | `modafinil` (41) |
@@ -69,27 +69,25 @@
 ### `r/biohacking`
 | Product | Side Effect | Unique Users | Single-Agent | ROR | 95% CI |
 |---|---|---:|---:|---:|---|
-| `ghk_cu` | `hair_loss` | 3 | 0 | **85.27** | 4.36 – 1666.44 |
-| `mots_c` | `fatigue_lethargy` | 3 | 0 | **3.83** | 1.07 – 13.66 |
-| `retatrutide` | `nausea_vomiting` | 13 | 7 | **3.51** | 0.79 – 15.66 |
+| `retatrutide` | `nausea_vomiting` | 13 | 7 | **14.69** | 0.87 – 247.89 |
+| `mots_c` | `fatigue_lethargy` | 3 | 0 | **4.10** | 1.14 – 14.76 |
 | `retatrutide` | `diarrhea_gi_upset` | 10 | 6 | **2.69** | 0.59 – 12.35 |
 | `retatrutide` | `headache` | 5 | 2 | **2.68** | 0.31 – 23.00 |
-| `retatrutide` | `food_aversion_too_suppressed` | 4 | 4 | **2.14** | 0.24 – 19.20 |
-| `retatrutide` | `elevated_heart_rate` | 4 | 1 | **2.14** | 0.24 – 19.20 |
 | `retatrutide` | `anhedonia_blunting` | 4 | 1 | **2.14** | 0.24 – 19.20 |
-| `retatrutide` | `anxiety_jitters` | 3 | 3 | **1.60** | 0.17 – 15.45 |
-| `retatrutide` | `fatigue_lethargy` | 10 | 3 | **0.66** | 0.26 – 1.69 |
+| `retatrutide` | `elevated_heart_rate` | 4 | 1 | **2.14** | 0.24 – 19.20 |
+| `retatrutide` | `food_aversion_too_suppressed` | 4 | 4 | **2.14** | 0.24 – 19.20 |
+| `retatrutide` | `fatigue_lethargy` | 10 | 3 | **0.76** | 0.29 – 2.01 |
 
 ### `r/biohackers`
 | Product | Side Effect | Unique Users | Single-Agent | ROR | 95% CI |
 |---|---|---:|---:|---:|---|
 | `melatonin` | `vivid_dreams` | 4 | 3 | **31.40** | 5.58 – 176.63 |
 | `probiotics` | `diarrhea_gi_upset` | 3 | 2 | **24.19** | 5.60 – 104.44 |
-| `vitamin_d` | `elevated_heart_rate` | 3 | 2 | **21.84** | 3.55 – 134.20 |
+| `vitamin_d` | `elevated_heart_rate` | 3 | 2 | **21.31** | 3.47 – 130.87 |
 | `caffeine` | `headache` | 7 | 5 | **15.48** | 3.93 – 60.97 |
-| `retatrutide` | `nausea_vomiting` | 3 | 3 | **8.69** | 1.89 – 39.85 |
-| `l_theanine` | `anxiety_jitters` | 6 | 1 | **8.52** | 3.11 – 23.29 |
-| `caffeine` | `brain_fog` | 3 | 0 | **6.34** | 1.26 – 31.90 |
-| `vitamin_d` | `insomnia` | 3 | 2 | **5.41** | 1.38 – 21.12 |
+| `l_theanine` | `anxiety_jitters` | 6 | 1 | **8.96** | 3.26 – 24.61 |
 | `vitamin_b12` | `fatigue_lethargy` | 3 | 2 | **4.28** | 1.18 – 15.47 |
-| `caffeine` | `anxiety_jitters` | 10 | 4 | **3.94** | 1.75 – 8.90 |
+| `vitamin_b12` | `anxiety_jitters` | 3 | 3 | **3.89** | 1.08 – 14.00 |
+| `vitamin_d` | `insomnia` | 3 | 2 | **3.82** | 1.03 – 14.19 |
+| `caffeine` | `anxiety_jitters` | 9 | 3 | **3.51** | 1.51 – 8.12 |
+| `vitamin_d` | `fatigue_lethargy` | 4 | 1 | **2.82** | 0.92 – 8.63 |

@@ -147,18 +147,38 @@ QUESTION_REGEX = re.compile(
 )
 
 # Negation & confounding-by-indication cues checked right before a symptom phrase
-# (Prevents "taking Selank for anxiety" or "no nausea" from counting as a side effect)
+# (Prevents "taking Selank for anxiety", "GHK-Cu for hair growth (perimenopause hair loss)", or "no nausea"
+# from counting as a side effect)
 NEGATION_REGEX = re.compile(
     r"(?:\b(?:no|not|never|zero|without|didn't|did not|doesn't|does not|don't|do not|"
     r"haven't|have not|hasn't|has not|cured my|fixed my|eliminated my|relieved my|stopped my|"
     r"helps? with|help with|treat(?:ing|ment for)?|combat(?:ing)?|prevent(?:ing)?|revers(?:e|ing)|"
     r"effects? on|after i(?:'ve| have)? noticed(?:\s+some)?|"
-    r"suffering from|struggling with|dealing with)\b|"
+    r"suffering from|struggling with|dealing with|taking .{0,35} for|looking into .{0,35} for|"
+    r"hair growth|regrow(?:th)?|perimenopause)\b|"
     r"\bfor(?:\s+(?:my|the|severe|chronic|some))?\s*$)",
     re.IGNORECASE,
 )
 
 SYMPTOM_TRAILING_EXCLUDE_REGEX = re.compile(r"^\s*(?:meds?|medication|relief|support|stack)\b", re.IGNORECASE)
+
+_QUOTE_TRANS = str.maketrans(
+    {
+        "\u2018": "'",  # left single curly quote
+        "\u2019": "'",  # right single curly quote (very common on Reddit iOS/mobile!)
+        "\u201c": '"',  # left double curly quote
+        "\u201d": '"',  # right double curly quote
+        "\u2013": "-",  # en-dash
+        "\u2014": "-",  # em-dash
+        "\u00a0": " ",  # non-breaking space
+    }
+)
+
+
+def normalise_text(text: str) -> str:
+    """Normalise Unicode curly quotes/apostrophes and dashes to plain ASCII."""
+    return text.translate(_QUOTE_TRANS)
+
 
 MASS_TO_MG: dict[str, float] = {
     "mcg": 0.001,
@@ -250,9 +270,10 @@ def load_symptom_patterns(path: Path) -> list[SymptomPattern]:
 
 def classify_experience(text: str) -> str:
     """Classify a message as first_hand, question, or general."""
-    if FIRST_HAND_REGEX.search(text):
+    clean = normalise_text(text)
+    if FIRST_HAND_REGEX.search(clean):
         return "first_hand"
-    if QUESTION_REGEX.search(text):
+    if QUESTION_REGEX.search(clean):
         return "question"
     return "general"
 
@@ -279,15 +300,16 @@ def convert_dose_unit(value: float, from_unit: str, target_unit: str | None) -> 
 
 def parse_doses(text: str) -> list[ParsedDose]:
     """Extract numeric doses while rejecting vial sizes, reconstitution volumes, and food weights."""
+    clean = normalise_text(text)
     results: list[ParsedDose] = []
-    for m in NUMERIC_DOSE_REGEX.finditer(text):
-        trailing = text[m.end() : m.end() + 30]
+    for m in NUMERIC_DOSE_REGEX.finditer(clean):
+        trailing = clean[m.end() : m.end() + 30]
         if NON_DOSE_FOLLOWING_REGEX.search(trailing):
             continue
-        leading = text[max(0, m.start() - 35) : m.start()]
+        leading = clean[max(0, m.start() - 35) : m.start()]
         if NON_DOSE_PRECEDING_REGEX.search(leading):
             continue
-        nearby = text[max(0, m.start() - 25) : min(len(text), m.end() + 35)]
+        nearby = clean[max(0, m.start() - 25) : min(len(clean), m.end() + 35)]
         if RECONSTITUTION_NEARBY_REGEX.search(nearby):
             continue
 
@@ -313,24 +335,27 @@ def extract_doses(text: str) -> list[str]:
 
 def extract_timings(text: str) -> list[str]:
     """Extract canonical schedule, frequency, and timing tags."""
-    return [label for label, rx in TIMING_PATTERNS if rx.search(text)]
+    clean = normalise_text(text)
+    return [label for label, rx in TIMING_PATTERNS if rx.search(clean)]
 
 
 def extract_routes(text: str) -> list[str]:
     """Extract canonical route-of-administration tags (subq, oral, nasal, etc.)."""
-    return [label for label, rx in ROUTE_PATTERNS if rx.search(text)]
+    clean = normalise_text(text)
+    return [label for label, rx in ROUTE_PATTERNS if rx.search(clean)]
 
 
 def match_products_with_spans(
     text: str, patterns: list[ProductPattern]
 ) -> tuple[list[tuple[str, str, str | None, str]], list[tuple[str, int, int]]]:
     """Return deduplicated products AND all character spans where each compound appeared."""
+    clean = normalise_text(text)
     best_by_compound: dict[str, tuple[str, str | None, str]] = {}
     spans: list[tuple[str, int, int]] = []
 
     for pat in patterns:
         found_any = False
-        for m in pat.regex.finditer(text):
+        for m in pat.regex.finditer(clean):
             found_any = True
             spans.append((pat.compound, m.start(), m.end()))
         if found_any:
@@ -421,19 +446,20 @@ def match_symptoms(
     text: str, patterns: list[SymptomPattern]
 ) -> list[tuple[str, str, bool, str]]:
     """Return deduplicated (symptom, polarity, negated, matched_alias) tuples."""
+    clean = normalise_text(text)
     found: dict[str, tuple[str, bool, str]] = {}
     for pat in patterns:
         if pat.symptom in found:
             continue
-        m = pat.regex.search(text)
+        m = pat.regex.search(clean)
         if not m:
             continue
-        window_start = max(0, m.start() - 50)
-        prefix = text[window_start : m.start()]
+        window_start = max(0, m.start() - 80)
+        prefix = clean[window_start : m.start()]
         for sep in (".", "!", "?", "\n"):
             if sep in prefix:
                 prefix = prefix.rsplit(sep, 1)[-1]
-        trailing = text[m.end() : m.end() + 25]
+        trailing = clean[m.end() : m.end() + 25]
         negated = bool(NEGATION_REGEX.search(prefix) or SYMPTOM_TRAILING_EXCLUDE_REGEX.search(trailing))
         found[pat.symptom] = (pat.polarity, negated, pat.alias)
     return [(sym, pol, neg, alias) for sym, (pol, neg, alias) in found.items()]

@@ -348,3 +348,72 @@ def test_local_llm_spend_guardrail_and_indication_separation(tmp_path: Path) -> 
     conn.close()
     assert syms == [("headache",)]  # "anxiety" indication was NOT recorded as a side effect!
 
+
+def test_curly_quotes_and_ghk_cu_hair_loss_indication() -> None:
+    sym_patterns = load_symptom_patterns(REPO_ROOT / "config" / "symptoms.yaml")
+
+    # Mobile iOS curly apostrophe (`\u2019`) inside "I’ve noticed some hair thinning"
+    ios_msg = "I\u2019ve recently started looking into GHK-Cu after I\u2019ve noticed some hair thinning."
+    res1 = dict((s, n) for s, _, n, _ in match_symptoms(ios_msg, sym_patterns))
+    assert res1["hair_loss"] is True
+
+    # Parenthetical indication after "taking GHK-Cu for overall health benefits as well as hair growth"
+    paren_msg = "I am taking GHK-Cu for overall health benefits as well as hair growth (perimenopause hair loss)."
+    res2 = dict((s, n) for s, _, n, _ in match_symptoms(paren_msg, sym_patterns))
+    assert res2["hair_loss"] is True
+
+    # Curly apostrophe inside negation "didn’t cause insomnia"
+    neg_ios = "It didn\u2019t cause insomnia at all."
+    res3 = dict((s, n) for s, _, n, _ in match_symptoms(neg_ios, sym_patterns))
+    assert res3["insomnia"] is True
+
+
+def test_backfill_month_windows_aligned_to_july_2021() -> None:
+    from datetime import datetime, timezone
+    from reddit_research.backfill import build_month_windows
+
+    w2021 = build_month_windows(2021, now_utc=datetime(2026, 12, 16, tzinfo=timezone.utc))
+    assert [w.month_key for w in w2021] == [
+        "2021-07",
+        "2021-08",
+        "2021-09",
+        "2021-10",
+        "2021-11",
+        "2021-12",
+    ]
+
+    w2024 = build_month_windows(2024, now_utc=datetime(2026, 12, 16, tzinfo=timezone.utc))
+    assert len(w2024) == 12
+    assert w2024[0].month_key == "2024-01"
+    assert w2024[-1].month_key == "2024-12"
+
+
+def test_verified_nas_backup_exports_duckdb_parquet_and_manifest(tmp_path: Path) -> None:
+    from reddit_research.backup import backup_database
+    from reddit_research.store import connect_db
+
+    settings = Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "reddit_research.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+    )
+    conn = connect_db(settings)
+    conn.execute(
+        "INSERT INTO posts VALUES ('p1', 'biohacking', 'u_1', 1760000000, 'Test', 'Body', 1, 0)"
+    )
+    conn.close()
+
+    nas_dir = tmp_path / "nas_r_drive"
+    summary = backup_database(nas_dir, settings, tag="year_2026")
+    assert summary.duckdb_copy.exists()
+    assert len(summary.duckdb_sha256) == 64
+    assert summary.table_counts["posts"] == 1
+    assert (summary.parquet_dir / "posts.parquet").exists()
+    manifest = json.loads((summary.backup_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["duckdb_sha256"] == summary.duckdb_sha256
+    assert manifest["table_counts"]["posts"] == 1
+
+

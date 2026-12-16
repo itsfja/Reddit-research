@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
 import duckdb
 
@@ -100,6 +101,16 @@ CREATE TABLE IF NOT EXISTS llm_extractions (
     PRIMARY KEY (message_id, subreddit, model_name)
 );
 
+CREATE TABLE IF NOT EXISTS backfill_progress (
+    subreddit VARCHAR NOT NULL,
+    month_key VARCHAR NOT NULL,
+    posts_fetched INTEGER NOT NULL,
+    comments_fetched INTEGER NOT NULL,
+    status VARCHAR NOT NULL,
+    completed_utc BIGINT NOT NULL,
+    PRIMARY KEY (subreddit, month_key)
+);
+
 -- Unified view attaching every comment to its parent post title & parent comment
 CREATE OR REPLACE VIEW messages_with_context AS
 SELECT
@@ -165,13 +176,14 @@ def _is_usable_text(text: str) -> bool:
     return cleaned not in DELETED_MARKERS
 
 
-def load_jsonl_into_db(subreddit: str, settings: Settings) -> LoadSummary:
-    """Load downloaded JSONL posts and comments for a subreddit into DuckDB."""
+def load_jsonl_files(
+    subreddit: str,
+    settings: Settings,
+    posts_file: Path | None,
+    comments_file: Path | None,
+) -> LoadSummary:
+    """Load specific posts/comments JSONL files into DuckDB (deduplicated by Reddit ID)."""
     sub_clean = subreddit.strip().lower().removeprefix("r/")
-    raw_sub_dir = settings.raw_dir / sub_clean
-    posts_file = raw_sub_dir / "posts.jsonl"
-    comments_file = raw_sub_dir / "comments.jsonl"
-
     conn = connect_db(settings)
     posts_loaded = 0
     posts_skipped = 0
@@ -179,7 +191,7 @@ def load_jsonl_into_db(subreddit: str, settings: Settings) -> LoadSummary:
     comments_skipped = 0
 
     try:
-        if posts_file.exists():
+        if posts_file and posts_file.exists():
             post_rows: list[tuple] = []
             with posts_file.open("r", encoding="utf-8") as fh:
                 for line in fh:
@@ -218,7 +230,7 @@ def load_jsonl_into_db(subreddit: str, settings: Settings) -> LoadSummary:
                 )
                 posts_loaded = len(post_rows)
 
-        if comments_file.exists():
+        if comments_file and comments_file.exists():
             comment_rows: list[tuple] = []
             with comments_file.open("r", encoding="utf-8") as fh:
                 for line in fh:
@@ -263,4 +275,16 @@ def load_jsonl_into_db(subreddit: str, settings: Settings) -> LoadSummary:
         comments_loaded=comments_loaded,
         posts_skipped=posts_skipped,
         comments_skipped=comments_skipped,
+    )
+
+
+def load_jsonl_into_db(subreddit: str, settings: Settings) -> LoadSummary:
+    """Load downloaded JSONL posts and comments for a subreddit into DuckDB."""
+    sub_clean = subreddit.strip().lower().removeprefix("r/")
+    raw_sub_dir = settings.raw_dir / sub_clean
+    return load_jsonl_files(
+        sub_clean,
+        settings,
+        raw_sub_dir / "posts.jsonl",
+        raw_sub_dir / "comments.jsonl",
     )

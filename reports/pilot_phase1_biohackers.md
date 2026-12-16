@@ -1,6 +1,6 @@
 # Biohacking Analysis Report — `r/biohackers`
 
-*Generated: 2026-12-15 23:54 UTC | Filter: `all experience types` | External API Cost: **£0.00***
+*Generated: 2026-12-16 11:41 UTC | Filter: `all experience types` | External API Cost: **£0.00***
 
 > **How to read this report:** Every count below is deduplicated by **anonymised unique user** so one repetitive commenter cannot skew the numbers. Reddit posts reflect self-reported community signals—not medical advice or clinical incidence rates.
 
@@ -22,7 +22,7 @@
 | `hormone` | 166 | 271 |
 | `amino_acid` | 106 | 159 |
 | `stimulant` | 103 | 144 |
-| `vitamin` | 89 | 156 |
+| `vitamin` | 90 | 157 |
 | `peptide_glp1` | 83 | 115 |
 | `mineral` | 79 | 114 |
 | `prescription` | 73 | 97 |
@@ -40,37 +40,37 @@
 | `device` | 13 | 15 |
 | `peptide_other` | 12 | 15 |
 | `protein` | 12 | 12 |
+| `mushroom` | 7 | 10 |
 | `adaptogen` | 7 | 8 |
 | `flavonoid` | 6 | 6 |
-| `mushroom` | 5 | 8 |
 
 ## 3. Most Mentioned Products & Protocols
 
 | Product | Category | Unique Users | Total Mentions | First-Hand | Direct (vs. Parent Context) |
 |---|---|---:|---:|---:|---:|
-| `caffeine` | `stimulant` | 103 | 144 | 25 | 56% |
+| `caffeine` | `stimulant` | 103 | 144 | 26 | 56% |
 | `retatrutide` | `peptide_glp1` | 66 | 75 | 12 | 75% |
 | `trt_testosterone` | `hormone` | 64 | 79 | 11 | 53% |
-| `vitamin_d` | `vitamin` | 55 | 71 | 14 | 85% |
+| `vitamin_d` | `vitamin` | 56 | 72 | 16 | 85% |
 | `magnesium` | `mineral` | 55 | 62 | 11 | 81% |
 | `melatonin` | `hormone` | 48 | 58 | 11 | 45% |
 | `hgh` | `hormone` | 43 | 62 | 4 | 48% |
-| `modafinil` | `nootropic` | 41 | 61 | 8 | 39% |
+| `modafinil` | `nootropic` | 41 | 61 | 10 | 39% |
 | `omega_3` | `fatty_acid` | 40 | 40 | 10 | 75% |
-| `tadalafil` | `prescription` | 39 | 43 | 7 | 63% |
+| `tadalafil` | `prescription` | 39 | 43 | 8 | 63% |
 | `l_theanine` | `amino_acid` | 37 | 44 | 6 | 75% |
 | `creatine` | `amino_acid` | 35 | 38 | 8 | 87% |
 | `vitamin_b12` | `vitamin` | 33 | 44 | 7 | 80% |
 | `tirzepatide` | `peptide_glp1` | 30 | 35 | 3 | 63% |
 | `finasteride` | `prescription` | 28 | 41 | 7 | 68% |
-| `nad_precursors` | `longevity` | 28 | 33 | 6 | 76% |
+| `nad_precursors` | `longevity` | 28 | 33 | 7 | 76% |
 | `ghk_cu` | `peptide_healing` | 25 | 30 | 7 | 80% |
 | `bpc_157` | `peptide_healing` | 24 | 25 | 5 | 92% |
-| `mots_c` | `peptide_mito` | 23 | 25 | 4 | 84% |
+| `mots_c` | `peptide_mito` | 23 | 25 | 5 | 84% |
 | `enclomiphene` | `hormone` | 22 | 32 | 2 | 50% |
 | `nac` | `amino_acid` | 22 | 24 | 6 | 88% |
 | `hcg` | `hormone` | 21 | 26 | 4 | 65% |
-| `semax` | `peptide_neuro` | 21 | 26 | 6 | 69% |
+| `semax` | `peptide_neuro` | 21 | 26 | 7 | 69% |
 | `zinc` | `mineral` | 20 | 20 | 5 | 90% |
 | `glycine` | `amino_acid` | 19 | 20 | 3 | 80% |
 | `ipamorelin` | `peptide_gh` | 17 | 21 | 2 | 76% |
@@ -85,7 +85,7 @@
 
 | Product | Unit | Users | Median | Most Common (Mode) | Middle 50% (IQR) | Range | Within ±25% | Spread (`IQR/Med`) | Verdict |
 |---|---|---:|---:|---:|---|---|---:|---:|---|
-| `caffeine` | `mg` | 15 | **150** | 30 | 62.5–219 | 30–400 | 13% | 1.04 | No consensus (Wild West) |
+| `caffeine` | `mg` | 15 | **150** | 30 | 62.5–219 | 30–400 | 20% | 1.04 | No consensus (Wild West) |
 | `retatrutide` | `mg` | 14 | **2.75** | 3 | 2.06–3 | 1–10 | 50% | 0.34 | Tight consensus |
 | `tadalafil` | `mg` | 13 | **5** | 5 | 5–5 | 2.5–7.5 | 69% | 0.00 | Tight consensus |
 | `melatonin` | `mg` | 13 | **5** | 10 | 1.5–10 | 0.3–20 | 23% | 1.70 | No consensus (Wild West) |
@@ -98,7 +98,7 @@
 | `vitamin_b12` | `mcg` | 5 | **1,100** | 300 | 1,000–1,400 | 300–2,000 | 40% | 0.36 | Banded / moderate |
 | `nad_precursors` | `mg` | 5 | **100** | 100 | 100–500 | 50–500 | 40% | 4.00 | No consensus (Wild West) |
 | `zinc` | `mg` | 4 | **30** | 30 | 24.4–31.2 | 7.5–35 | 75% | 0.23 | Tight consensus |
-| `vitamin_d` | `iu` | 4 | **5,000** | 5,000 | 4,525–5,875 | 3,100–8,500 | 50% | 0.27 | Tight consensus |
+| `vitamin_d` | `iu` | 4 | **5,000** | 5,000 | 4,525–5,688 | 3,100–7,750 | 50% | 0.23 | Tight consensus |
 | `omega_3` | `mg` | 4 | **2,200** | 1,000 | 1,675–2,800 | 1,000–3,700 | 50% | 0.51 | Banded / moderate |
 | `mots_c` | `mg` | 4 | **4** | 2 | 2.75–5.12 | 2–5.5 | 50% | 0.59 | Banded / moderate |
 | `taurine` | `g` | 4 | **2.5** | 1.3 | 1.82–3.75 | 1.3–6 | 50% | 0.77 | Banded / moderate |
@@ -109,6 +109,7 @@
 | `hgh` | `iu` | 3 | **5** | 3 | 4–8.5 | 3–12 | 33% | 0.90 | No consensus (Wild West) |
 | `aromatase_inhibitor` | `mg` | 3 | **6.25** | 1 | 3.62–9.38 | 1–12.5 | 33% | 0.92 | No consensus (Wild West) |
 | `piracetam` | `mg` | 3 | **800** | 600 | 700–2,800 | 600–4,800 | 67% | 2.62 | No consensus (Wild West) |
+| `lions_mane` | `mg` | 3 | **500** | 250 | 375–1,750 | 250–3,000 | 33% | 2.75 | No consensus (Wild West) |
 
 ## 5. Convergence Upon Dosage Consensus Over Time
 
@@ -116,7 +117,7 @@
 
 | Product | Unit | Early → Late Median | Early → Late Spread | Trend | Bucket Timeline (`label: median [spread, n]`) |
 |---|---|---|---|---|---|
-| `caffeine` | `mg` | 255 → 50 | 0.39 → 1.32 | **Diverging** | `2026-W40`: 255 (sp=0.39, n=4) → `2026-W44`: 100 (sp=0.85, n=3) → `2026-W48`: 150 (sp=0.90, n=5) → `2026-W51`: 50 (sp=1.32, n=3) |
+| `caffeine` | `mg` | 255 → 50 | 0.39 → 1.32 | **Diverging** | `2026-W40`: 255 (sp=0.39, n=4) → `2026-W44`: 100 (sp=0.60, n=3) → `2026-W48`: 150 (sp=0.90, n=5) → `2026-W51`: 50 (sp=1.32, n=3) |
 | `retatrutide` | `mg` | 2.19 → 7 | 0.79 → 0.64 | **Fluctuating / no convergence yet** | `2026-W44`: 2.19 (sp=0.79, n=4) → `2026-W48`: 2.5 (sp=0.15, n=3) → `2026-W51`: 7 (sp=0.64, n=3) |
 | `trt_testosterone` | `mg` | 125 → 100 | 0.84 → 0.30 | **Converging** | `2026-W44`: 125 (sp=0.84, n=3) → `2026-W51`: 100 (sp=0.30, n=3) |
 
@@ -154,21 +155,21 @@
 | `magnesium` | `magnesium_threonate` | 7 | 7 |
 | `creatine` | `creatine_monohydrate` | 5 | 5 |
 | `nad_precursors` | `nmn` | 3 | 3 |
-| `nad_precursors` | `nr` | 2 | 2 |
 | `magnesium` | `magnesium_citrate` | 2 | 2 |
+| `nad_precursors` | `nr` | 2 | 2 |
 | `magnesium` | `magnesium_oxide` | 2 | 2 |
 | `magnesium` | `magnesium_taurate` | 1 | 1 |
 | `magnesium` | `magnesium_malate` | 1 | 1 |
+| `zinc` | `zinc_carnosine` | 1 | 1 |
 | `creatine` | `creatine_hcl` | 1 | 1 |
 | `zinc` | `zinc_picolinate` | 1 | 1 |
-| `zinc` | `zinc_carnosine` | 1 | 1 |
 
 ## 8. Most Common Product Stacks (Co-Mentions)
 
 | Product A | Product B | Unique Users | Messages Together |
 |---|---|---:|---:|
-| `l_theanine` | `magnesium` | 13 | 13 |
 | `retatrutide` | `tirzepatide` | 13 | 13 |
+| `l_theanine` | `magnesium` | 13 | 13 |
 | `caffeine` | `l_theanine` | 13 | 13 |
 | `vitamin_b12` | `vitamin_d` | 10 | 12 |
 | `cjc_1295` | `ipamorelin` | 10 | 11 |
@@ -179,13 +180,13 @@
 | `ipamorelin` | `tesamorelin` | 8 | 9 |
 | `mots_c` | `nad_precursors` | 8 | 9 |
 | `ghk_cu` | `retatrutide` | 8 | 8 |
-| `hcg` | `trt_testosterone` | 8 | 8 |
 | `magnesium` | `zinc` | 8 | 8 |
+| `hcg` | `trt_testosterone` | 8 | 8 |
 | `magnesium` | `omega_3` | 8 | 8 |
 | `selank` | `semax` | 7 | 8 |
+| `caffeine` | `vitamin_d` | 7 | 8 |
 | `bpc_157` | `mots_c` | 7 | 8 |
 | `glycine` | `magnesium` | 7 | 7 |
-| `magnesium` | `vitamin_k2` | 7 | 7 |
 | `mots_c` | `ss_31` | 7 | 7 |
 
 ## 9. Side-Effect Signals (User-Deduplicated Reporting Odds Ratio)
@@ -196,17 +197,14 @@
 |---|---|---:|---:|---:|---|
 | `melatonin` | `vivid_dreams` | 4 | 3 | **31.40** | 5.58 – 176.63 |
 | `probiotics` | `diarrhea_gi_upset` | 3 | 2 | **24.19** | 5.60 – 104.44 |
-| `vitamin_d` | `elevated_heart_rate` | 3 | 2 | **21.84** | 3.55 – 134.20 |
+| `vitamin_d` | `elevated_heart_rate` | 3 | 2 | **21.31** | 3.47 – 130.87 |
 | `caffeine` | `headache` | 7 | 5 | **15.48** | 3.93 – 60.97 |
-| `retatrutide` | `nausea_vomiting` | 3 | 3 | **8.69** | 1.89 – 39.85 |
-| `l_theanine` | `anxiety_jitters` | 6 | 1 | **8.52** | 3.11 – 23.29 |
-| `caffeine` | `brain_fog` | 3 | 0 | **6.34** | 1.26 – 31.90 |
-| `vitamin_d` | `insomnia` | 3 | 2 | **5.41** | 1.38 – 21.12 |
+| `l_theanine` | `anxiety_jitters` | 6 | 1 | **8.96** | 3.26 – 24.61 |
 | `vitamin_b12` | `fatigue_lethargy` | 3 | 2 | **4.28** | 1.18 – 15.47 |
-| `caffeine` | `anxiety_jitters` | 10 | 4 | **3.94** | 1.75 – 8.90 |
-| `vitamin_b12` | `anxiety_jitters` | 3 | 3 | **3.73** | 1.04 – 13.36 |
-| `magnesium` | `anhedonia_blunting` | 3 | 1 | **3.49** | 0.96 – 12.67 |
-| `vitamin_d` | `fatigue_lethargy` | 4 | 1 | **2.90** | 0.95 – 8.86 |
+| `vitamin_b12` | `anxiety_jitters` | 3 | 3 | **3.89** | 1.08 – 14.00 |
+| `vitamin_d` | `insomnia` | 3 | 2 | **3.82** | 1.03 – 14.19 |
+| `caffeine` | `anxiety_jitters` | 9 | 3 | **3.51** | 1.51 – 8.12 |
+| `vitamin_d` | `fatigue_lethargy` | 4 | 1 | **2.82** | 0.92 – 8.63 |
 | `caffeine` | `fatigue_lethargy` | 7 | 4 | **2.66** | 1.07 – 6.61 |
 | `modafinil` | `fatigue_lethargy` | 3 | 2 | **2.30** | 0.66 – 8.06 |
 | `caffeine` | `diarrhea_gi_upset` | 3 | 3 | **2.09** | 0.56 – 7.87 |
@@ -218,21 +216,21 @@
 |---|---|---:|
 | `retatrutide` | `weight_fat_loss` | 6 |
 | `retatrutide` | `food_noise_reduction` | 4 |
+| `collagen` | `weight_fat_loss` | 3 |
+| `tesamorelin` | `weight_fat_loss` | 3 |
+| `omega_3` | `weight_fat_loss` | 3 |
+| `ghk_cu` | `weight_fat_loss` | 3 |
+| `caffeine` | `better_sleep` | 3 |
+| `tirzepatide` | `food_noise_reduction` | 3 |
+| `cjc_1295` | `weight_fat_loss` | 3 |
 | `ipamorelin` | `weight_fat_loss` | 3 |
 | `tirzepatide` | `weight_fat_loss` | 3 |
-| `caffeine` | `better_sleep` | 3 |
-| `ghk_cu` | `weight_fat_loss` | 3 |
 | `magnesium` | `better_sleep` | 3 |
-| `tirzepatide` | `food_noise_reduction` | 3 |
-| `omega_3` | `weight_fat_loss` | 3 |
-| `collagen` | `weight_fat_loss` | 3 |
-| `cjc_1295` | `weight_fat_loss` | 3 |
-| `tesamorelin` | `weight_fat_loss` | 3 |
-| `melatonin` | `better_sleep` | 2 |
+| `caffeine` | `better_focus` | 2 |
+| `l_theanine` | `better_sleep` | 2 |
+| `tb_500` | `weight_fat_loss` | 2 |
 | `semaglutide` | `weight_fat_loss` | 2 |
-| `intermittent_fasting` | `weight_fat_loss` | 2 |
-| `mots_c` | `weight_fat_loss` | 2 |
-| `bpc_157` | `weight_fat_loss` | 2 |
-| `tadalafil` | `weight_fat_loss` | 2 |
-| `omega_3` | `better_sleep` | 2 |
 | `caffeine` | `calmer_mood` | 2 |
+| `bpc_157` | `weight_fat_loss` | 2 |
+| `vitamin_d` | `weight_fat_loss` | 2 |
+| `slu_pp_332` | `weight_fat_loss` | 2 |

@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .analyze import generate_comparison_report, generate_report
+from .backfill import ALIGNED_START_YEAR, backfill_year, format_backfill_status
+from .backup import backup_database
 from .config import Settings
 from .dashboard import generate_dashboard_html
 from .extract_llm import (
@@ -45,6 +47,52 @@ def build_parser() -> argparse.ArgumentParser:
     p_fetch.add_argument("--max-posts", type=int, default=500, help="Cap posts (0 = no cap)")
     p_fetch.add_argument("--max-comments", type=int, default=3000, help="Cap comments (0 = no cap)")
     p_fetch.add_argument("--append", action="store_true", help="Append to existing JSONL instead of overwriting")
+
+    # backfill (resumable annual increments, aligned to Jul 2021 start)
+    p_bf = sub.add_parser(
+        "backfill",
+        help="Resumable annual-increment multi-year backfill into DuckDB (aligned to Jul 2021 start, £0).",
+    )
+    p_bf.add_argument("--subreddits", nargs="+", default=["biohacking", "Biohackers"])
+    p_bf.add_argument("--year", type=int, default=None, help="Run a single calendar year (e.g. 2026)")
+    p_bf.add_argument(
+        "--from-year",
+        type=int,
+        default=ALIGNED_START_YEAR,
+        help=f"First year to backfill (default: {ALIGNED_START_YEAR}, starting July)",
+    )
+    p_bf.add_argument(
+        "--to-year",
+        type=int,
+        default=datetime.now(timezone.utc).year,
+        help="Last year to backfill (default: current year)",
+    )
+    p_bf.add_argument("--max-posts-per-month", type=int, default=0, help="Optional cap per month (0 = ALL posts)")
+    p_bf.add_argument(
+        "--max-comments-per-month", type=int, default=0, help="Optional cap per month (0 = ALL comments)"
+    )
+    p_bf.add_argument(
+        "--backup-dest",
+        type=Path,
+        default=None,
+        help="Optional NAS folder (e.g. R:\\Reddit-research-backups) to auto-backup after each completed year",
+    )
+    p_bf.add_argument("--force", action="store_true", help="Re-download months already marked completed")
+    p_bf.add_argument("--status", action="store_true", help="Show completed backfill progress without downloading")
+
+    # backup (safe NAS snapshot + compressed Parquet)
+    p_bk = sub.add_parser(
+        "backup",
+        help="Safely checkpoint DuckDB, export ZSTD Parquet, and copy a SHA-256 verified backup to a NAS (e.g. R:\\).",
+    )
+    p_bk.add_argument(
+        "--dest",
+        type=Path,
+        required=True,
+        help="Destination folder (e.g. R:\\Reddit-research-backups)",
+    )
+    p_bk.add_argument("--tag", type=str, default=None, help="Optional label (e.g. year2025 or post_qwen)")
+    p_bk.add_argument("--no-parquet", action="store_true", help="Skip Parquet export (DuckDB file only)")
 
     # load
     p_load = sub.add_parser("load", help="Load local JSONL files into DuckDB & build thread context.")
@@ -142,6 +190,54 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Fetched {posts_res.fetched_count} posts -> {posts_res.output_path}")
         print(f"Fetched {comments_res.fetched_count} comments -> {comments_res.output_path}")
+        return 0
+
+    if args.command == "backfill":
+        if args.status:
+            print(format_backfill_status(args.subreddits, settings))
+            return 0
+
+        years = [args.year] if args.year is not None else list(range(args.from_year, args.to_year + 1))
+        max_p = None if args.max_posts_per_month == 0 else args.max_posts_per_month
+        max_c = None if args.max_comments_per_month == 0 else args.max_comments_per_month
+
+        for yr in years:
+            print(f"\n=== Year {yr} ===")
+            for sub in args.subreddits:
+                res = backfill_year(
+                    sub,
+                    yr,
+                    settings,
+                    max_posts_per_month=max_p,
+                    max_comments_per_month=max_c,
+                    force=args.force,
+                    verbose=True,
+                )
+                print(
+                    f"Summary r/{res.subreddit} {res.year}: "
+                    f"{res.months_completed_now} fetched now, {res.months_already_done} skipped, "
+                    f"+{res.posts_loaded:,} posts, +{res.comments_loaded:,} comments."
+                )
+            if args.backup_dest is not None:
+                bk = backup_database(args.backup_dest, settings, tag=f"year_{yr}")
+                print(
+                    f"Verified NAS backup after {yr} -> {bk.backup_dir} "
+                    f"({bk.duckdb_size_bytes / (1024 * 1024):.1f} MB, sha256={bk.duckdb_sha256[:12]}...)"
+                )
+        return 0
+
+    if args.command == "backup":
+        bk = backup_database(
+            args.dest,
+            settings,
+            tag=args.tag,
+            include_parquet=not args.no_parquet,
+        )
+        print(f"Verified backup written -> {bk.backup_dir}")
+        print(
+            f"  DuckDB: {bk.duckdb_size_bytes / (1024 * 1024):.2f} MB | SHA-256: {bk.duckdb_sha256}"
+        )
+        print(f"  Table row counts: {bk.table_counts}")
         return 0
 
     if args.command == "load":
