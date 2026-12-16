@@ -31,8 +31,25 @@ class FetchResult:
     newest_utc: int | None
 
 
+def _compute_retry_wait(headers: Any, attempt: int) -> float:
+    """Compute polite retry wait using Arctic Shift's x-ratelimit-reset / Retry-After header when present."""
+    exp_wait = min(60.0, 5.0 * (2**attempt))
+    if headers is not None:
+        for hdr_name in ("x-ratelimit-reset", "retry-after"):
+            raw = headers.get(hdr_name)
+            if raw is not None:
+                try:
+                    hdr_sec = float(str(raw).strip())
+                    # Clamp sensible delta seconds (ignores epoch timestamps)
+                    if 0.0 < hdr_sec <= 120.0:
+                        return max(exp_wait, min(90.0, hdr_sec + 2.0))
+                except ValueError:
+                    pass
+    return exp_wait
+
+
 def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
-    """Fetch JSON from Arctic Shift with polite retry + exponential backoff."""
+    """Fetch JSON from Arctic Shift with header-aware retry + calm backoff."""
     last_err: Exception | None = None
     current_url = url
     for attempt in range(settings.max_retries):
@@ -50,16 +67,25 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
             last_err = err
             # 422 (Arctic Shift timeout/slow down), 429 (rate limit), 5xx (transient)
             if err.code in {422, 429, 500, 502, 503, 504}:
-                # On repeated 422 timeouts, halve page size to lighten server query load
                 if err.code == 422 and attempt >= 1 and "limit=100" in current_url:
                     current_url = current_url.replace("limit=100", "limit=50")
-                wait = min(35.0, 3.0 * (2**attempt))
+                wait = _compute_retry_wait(err.headers, attempt)
+                print(
+                    f"    [Arctic Shift busy (HTTP {err.code}) — waiting {int(round(wait))}s "
+                    f"before retry {attempt + 1}/{settings.max_retries}...]",
+                    flush=True,
+                )
                 time.sleep(wait)
                 continue
             raise
         except (urllib.error.URLError, TimeoutError) as err:
             last_err = err
-            wait = min(35.0, 3.0 * (2**attempt))
+            wait = min(60.0, 5.0 * (2**attempt))
+            print(
+                f"    [Network hiccup ({type(err).__name__}) — waiting {int(round(wait))}s "
+                f"before retry {attempt + 1}/{settings.max_retries}...]",
+                flush=True,
+            )
             time.sleep(wait)
     raise RuntimeError(f"Failed to fetch {current_url} after {settings.max_retries} attempts: {last_err}")
 
