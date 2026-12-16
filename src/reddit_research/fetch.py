@@ -31,16 +31,38 @@ class FetchResult:
     newest_utc: int | None
 
 
-def _compute_retry_wait(headers: Any, attempt: int) -> float:
-    """Compute polite retry wait using Arctic Shift's x-ratelimit-reset / Retry-After header when present."""
-    exp_wait = min(60.0, 5.0 * (2**attempt))
-    if headers is not None:
+POST_FIELDS = "id,subreddit,author,created_utc,title,selftext,score,num_comments"
+COMMENT_FIELDS = "id,subreddit,link_id,parent_id,author,created_utc,body,score"
+
+_LIMIT_STEP_DOWN: dict[str, str] = {
+    "limit=100": "limit=50",
+    "limit=50": "limit=25",
+    "limit=25": "limit=10",
+}
+
+
+def _step_down_limit(url: str) -> str:
+    """Lighten query load on HTTP 422 timeouts by stepping limit down 100 -> 50 -> 25 -> 10."""
+    for cur, nxt in _LIMIT_STEP_DOWN.items():
+        if cur in url:
+            return url.replace(cur, nxt, 1)
+    return url
+
+
+def _compute_retry_wait(headers: Any, attempt: int, *, status_code: int = 429) -> float:
+    """Compute polite retry wait.
+
+    Note: Arctic Shift includes `x-ratelimit-reset` on EVERY response (even 200 OK)
+    as seconds remaining in the current minute. We only honor it on HTTP 429
+    (true rate limit), and use shorter progressive backoff on HTTP 422 query timeouts.
+    """
+    exp_wait = min(45.0, 4.0 * (2**attempt)) if status_code == 422 else min(60.0, 5.0 * (2**attempt))
+    if status_code == 429 and headers is not None:
         for hdr_name in ("x-ratelimit-reset", "retry-after"):
             raw = headers.get(hdr_name)
             if raw is not None:
                 try:
                     hdr_sec = float(str(raw).strip())
-                    # Clamp sensible delta seconds (ignores epoch timestamps)
                     if 0.0 < hdr_sec <= 120.0:
                         return max(exp_wait, min(90.0, hdr_sec + 2.0))
                 except ValueError:
@@ -49,7 +71,7 @@ def _compute_retry_wait(headers: Any, attempt: int) -> float:
 
 
 def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
-    """Fetch JSON from Arctic Shift with header-aware retry + calm backoff."""
+    """Fetch JSON from Arctic Shift with progressive limit step-down and calm backoff."""
     last_err: Exception | None = None
     current_url = url
     for attempt in range(settings.max_retries):
@@ -65,11 +87,11 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
             last_err = err
-            # 422 (Arctic Shift timeout/slow down), 429 (rate limit), 5xx (transient)
+            # 422 (Arctic Shift query timeout), 429 (rate limit), 5xx (transient)
             if err.code in {422, 429, 500, 502, 503, 504}:
-                if err.code == 422 and attempt >= 1 and "limit=100" in current_url:
-                    current_url = current_url.replace("limit=100", "limit=50")
-                wait = _compute_retry_wait(err.headers, attempt)
+                if err.code == 422:
+                    current_url = _step_down_limit(current_url)
+                wait = _compute_retry_wait(err.headers, attempt, status_code=err.code)
                 print(
                     f"    [Arctic Shift busy (HTTP {err.code}) — waiting {int(round(wait))}s "
                     f"before retry {attempt + 1}/{settings.max_retries}...]",
@@ -214,11 +236,13 @@ def fetch_kind(
                 limit = min(limit, remaining)
 
             # Intentionally omit `after=` from the URL (see docstring) to avoid
-            # Arctic Shift HTTP 422 timeouts on sparse tail windows!
+            # Arctic Shift HTTP 422 timeouts on sparse tail windows, and pass `fields=`
+            # to cut Arctic Shift serialization/bandwidth load ~5x.
             params: dict[str, Any] = {
                 "subreddit": sub_clean,
                 "limit": limit,
                 "sort": "desc",
+                "fields": POST_FIELDS if kind == "posts" else COMMENT_FIELDS,
             }
             if cursor_before is not None:
                 params["before"] = cursor_before
@@ -278,9 +302,6 @@ def fetch_kind(
             if hit_after_boundary:
                 break
             if raw_page_oldest is None:
-                break
-            if len(items) < min(limit, 50):
-                # Reached the end of available data for this subreddit
                 break
 
             # Advance cursor backwards safely; avoid infinite loop on identical timestamps

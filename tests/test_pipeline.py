@@ -511,13 +511,28 @@ def test_fetch_omits_after_param_and_resumes_mid_month(tmp_path: Path, monkeypat
 
 
 def test_retry_wait_honors_ratelimit_reset_header() -> None:
-    from reddit_research.fetch import _compute_retry_wait
+    from reddit_research.fetch import _compute_retry_wait, _step_down_limit
 
-    assert _compute_retry_wait({"x-ratelimit-reset": "45"}, attempt=0) == 47.0
-    assert _compute_retry_wait({"retry-after": "30"}, attempt=0) == 32.0
-    # Ignores millisecond epoch headers and falls back cleanly to capped exponential backoff
-    assert _compute_retry_wait({"x-ratelimit-reset": "1797459720000"}, attempt=0) == 5.0
-    assert _compute_retry_wait(None, attempt=6) == 60.0
+    # HTTP 429 honors x-ratelimit-reset / retry-after
+    assert _compute_retry_wait({"x-ratelimit-reset": "45"}, attempt=0, status_code=429) == 47.0
+    assert _compute_retry_wait({"retry-after": "30"}, attempt=0, status_code=429) == 32.0
+    # HTTP 422 ignores top-of-minute x-ratelimit-reset and uses short progressive backoff
+    assert _compute_retry_wait({"x-ratelimit-reset": "58"}, attempt=0, status_code=422) == 4.0
+    assert _compute_retry_wait({"x-ratelimit-reset": "58"}, attempt=1, status_code=422) == 8.0
+    # Ignores millisecond epoch headers and caps backoff cleanly
+    assert _compute_retry_wait({"x-ratelimit-reset": "1797459720000"}, attempt=0, status_code=429) == 5.0
+    assert _compute_retry_wait(None, attempt=6, status_code=429) == 60.0
+
+    # Progressive limit step-down: 100 -> 50 -> 25 -> 10
+    u = "https://example.test/api?limit=100&sort=desc"
+    u = _step_down_limit(u)
+    assert "limit=50" in u
+    u = _step_down_limit(u)
+    assert "limit=25" in u
+    u = _step_down_limit(u)
+    assert "limit=10" in u
+    assert _step_down_limit(u) == u
+
 
 
 
