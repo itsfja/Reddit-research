@@ -39,8 +39,28 @@ LimitValue = int | str
 LIMIT_LADDER: tuple[LimitValue, ...] = ("auto", 100, 50)
 MIN_STEPDOWN_LIMIT = 50
 ADAPTIVE_HOLD_CLEAN_PAGES = 20
+DOT_EVERY_RECORDS = 100
 _LAST_USED_LIMIT: LimitValue | None = None
 _LAST_RETRY_COUNT: int = 0
+_DOTS_OPEN: bool = False
+
+
+def _flush_dots_newline() -> None:
+    """Close an open progress-dots line cleanly before printing a status line."""
+    global _DOTS_OPEN
+    if _DOTS_OPEN:
+        print("", flush=True)
+        _DOTS_OPEN = False
+
+
+def _emit_progress_dots(count: int) -> None:
+    """Print `count` heartbeat dots (one `.` per 100 newly fetched records)."""
+    global _DOTS_OPEN
+    if count <= 0:
+        return
+    prefix = "    " if not _DOTS_OPEN else ""
+    print(prefix + ("." * count), end="", flush=True)
+    _DOTS_OPEN = True
 
 
 def _limit_rank(val: LimitValue) -> int:
@@ -155,6 +175,7 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
                     if failed_limit is not None and proposed_limit is not None
                     else ""
                 )
+                _flush_dots_newline()
                 print(
                     f"    [Arctic Shift busy (HTTP {err.code}{limit_info}) — waiting {int(round(wait))}s "
                     f"before retry {attempt + 1}/{settings.max_retries}...]",
@@ -168,6 +189,7 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
             wait = min(60.0, 5.0 * (2**attempt))
             cur_lim = _extract_limit(current_url)
             limit_info = f", limit {cur_lim}" if cur_lim is not None else ""
+            _flush_dots_newline()
             print(
                 f"    [Network hiccup ({type(err).__name__}{limit_info}) — waiting {int(round(wait))}s "
                 f"before retry {attempt + 1}/{settings.max_retries}...]",
@@ -289,164 +311,177 @@ def fetch_kind(
             print(f"    resuming partial {kind}: {fetched:,} already saved (continuing before {ts_str})")
 
     next_progress_mark = ((fetched // progress_every) + 1) * progress_every if progress_every > 0 else 0
+    last_dot_bucket = fetched // DOT_EVERY_RECORDS
     adaptive_limit: LimitValue = settings.page_limit
     current_delay: float = settings.request_delay_seconds
     clean_pages_at_state = 0
     mode = "a" if (append or resume) else "w"
-    with out_path.open(mode, encoding="utf-8") as fh:
-        while True:
-            remaining = None if max_items is None else max_items - fetched
-            if remaining is not None and remaining <= 0:
-                break
-
-            limit: LimitValue = adaptive_limit
-            if remaining is not None:
-                if isinstance(limit, int):
-                    limit = min(limit, remaining)
-                elif remaining < 100:
-                    # Avoid requesting limit=auto (100-1000 rows) when a small cap remains
-                    limit = remaining
-
-            # Intentionally omit `after=` from the URL (see docstring) to avoid
-            # Arctic Shift HTTP 422 timeouts on sparse tail windows, and pass `fields=`
-            # to cut Arctic Shift serialization/bandwidth load ~5x.
-            params: dict[str, Any] = {
-                "subreddit": sub_clean,
-                "limit": limit,
-                "sort": "desc",
-                "fields": POST_FIELDS if kind == "posts" else COMMENT_FIELDS,
-            }
-            if cursor_before is not None:
-                params["before"] = cursor_before
-
-            url = f"{settings.arctic_shift_base_url}/{kind}/search?{urllib.parse.urlencode(params)}"
-            global _LAST_USED_LIMIT, _LAST_RETRY_COUNT
-            _LAST_USED_LIMIT = limit
-            _LAST_RETRY_COUNT = 0
-            payload = _http_get_json(url, settings)
-
-            # Adaptive pacing + floored page size (auto -> 100 -> 50):
-            # Live runs showed Arctic Shift HTTP 422 is triggered by request rate / server
-            # load rather than small page sizes, so we never drop below limit=50 and instead
-            # gently increase inter-page delay when retries occur, recovering after 20 clean pages.
-            used_limit = _LAST_USED_LIMIT if _LAST_USED_LIMIT is not None else limit
-            retries_this_page = _LAST_RETRY_COUNT
-            if retries_this_page > 0:
-                clean_pages_at_state = 0
-                if (
-                    _limit_rank(used_limit) < _limit_rank(adaptive_limit)
-                    and _limit_rank(used_limit) >= MIN_STEPDOWN_LIMIT
-                ):
-                    adaptive_limit = used_limit
-                old_delay = current_delay
-                if settings.request_delay_seconds > 0:
-                    current_delay = min(
-                        settings.max_adaptive_delay_seconds, round(current_delay + 1.5, 2)
-                    )
-                if current_delay > old_delay:
-                    print(
-                        f"    [Adaptive pacing: slowing delay {old_delay:.1f}s -> {current_delay:.1f}s "
-                        f"(limit={adaptive_limit}) for {ADAPTIVE_HOLD_CLEAN_PAGES} clean pages]",
-                        flush=True,
-                    )
-                else:
-                    print(
-                        f"    [Adaptive pacing: holding delay {current_delay:.1f}s "
-                        f"(limit={adaptive_limit}) for {ADAPTIVE_HOLD_CLEAN_PAGES} clean pages]",
-                        flush=True,
-                    )
-            elif (
-                _limit_rank(adaptive_limit) < _limit_rank(settings.page_limit)
-                or current_delay > settings.request_delay_seconds
-            ):
-                clean_pages_at_state += 1
-                if clean_pages_at_state >= ADAPTIVE_HOLD_CLEAN_PAGES:
-                    old_limit = adaptive_limit
-                    old_delay = current_delay
-                    if _limit_rank(adaptive_limit) < _limit_rank(settings.page_limit):
-                        adaptive_limit = _step_up_limit_value(adaptive_limit, settings.page_limit)
-                    if current_delay > settings.request_delay_seconds:
-                        current_delay = max(
-                            settings.request_delay_seconds, round(current_delay - 1.0, 2)
-                        )
-                    print(
-                        f"    [Adaptive pacing: {clean_pages_at_state} clean pages — "
-                        f"probing limit {old_limit} -> {adaptive_limit}, "
-                        f"delay {old_delay:.1f}s -> {current_delay:.1f}s]",
-                        flush=True,
-                    )
-                    clean_pages_at_state = 0
-
-            items = payload.get("data") or []
-            if not items:
-                break
-
-            page_oldest: int | None = None
-            raw_page_oldest: int | None = None
-            added_this_page = 0
-            hit_after_boundary = False
-
-            for raw in items:
-                ts_raw = int(raw.get("created_utc") or 0)
-                if ts_raw > 0 and (raw_page_oldest is None or ts_raw < raw_page_oldest):
-                    raw_page_oldest = ts_raw
-
-                if after_utc is not None and ts_raw < after_utc:
-                    hit_after_boundary = True
-                    continue
-
-                item_id = str(raw.get("id", ""))
-                if not item_id or item_id in seen_ids:
-                    continue
-                seen_ids.add(item_id)
-
-                clean = (
-                    _sanitize_post(raw, sub_clean, settings.hash_salt)
-                    if kind == "posts"
-                    else _sanitize_comment(raw, sub_clean, settings.hash_salt)
-                )
-                ts = clean["created_utc"]
-
-                fh.write(json.dumps(clean, ensure_ascii=False) + "\n")
-                fetched += 1
-                added_this_page += 1
-                if oldest_utc is None or ts < oldest_utc:
-                    oldest_utc = ts
-                if newest_utc is None or ts > newest_utc:
-                    newest_utc = ts
-                if page_oldest is None or ts < page_oldest:
-                    page_oldest = ts
-
-                if max_items is not None and fetched >= max_items:
+    try:
+        with out_path.open(mode, encoding="utf-8") as fh:
+            while True:
+                remaining = None if max_items is None else max_items - fetched
+                if remaining is not None and remaining <= 0:
                     break
 
-            fh.flush()
+                limit: LimitValue = adaptive_limit
+                if remaining is not None:
+                    if isinstance(limit, int):
+                        limit = min(limit, remaining)
+                    elif remaining < 100:
+                        # Avoid requesting limit=auto (100-1000 rows) when a small cap remains
+                        limit = remaining
 
-            if progress_every > 0 and fetched >= next_progress_mark and oldest_utc is not None:
-                ts_str = datetime.fromtimestamp(oldest_utc, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-                print(
-                    f"    ... {fetched:,} {kind} fetched (down to {ts_str}, "
-                    f"batch={len(items)}, delay={current_delay:.1f}s)",
-                    flush=True,
-                )
-                next_progress_mark = ((fetched // progress_every) + 1) * progress_every
+                # Intentionally omit `after=` from the URL (see docstring) to avoid
+                # Arctic Shift HTTP 422 timeouts on sparse tail windows, and pass `fields=`
+                # to cut Arctic Shift serialization/bandwidth load ~5x.
+                params: dict[str, Any] = {
+                    "subreddit": sub_clean,
+                    "limit": limit,
+                    "sort": "desc",
+                    "fields": POST_FIELDS if kind == "posts" else COMMENT_FIELDS,
+                }
+                if cursor_before is not None:
+                    params["before"] = cursor_before
 
-            if hit_after_boundary:
-                break
-            if raw_page_oldest is None:
-                break
+                url = f"{settings.arctic_shift_base_url}/{kind}/search?{urllib.parse.urlencode(params)}"
+                global _LAST_USED_LIMIT, _LAST_RETRY_COUNT
+                _LAST_USED_LIMIT = limit
+                _LAST_RETRY_COUNT = 0
+                payload = _http_get_json(url, settings)
 
-            # Advance cursor backwards safely; avoid infinite loop on identical timestamps
-            anchor = page_oldest if page_oldest is not None else raw_page_oldest
-            next_before = anchor
-            if cursor_before is not None and next_before >= cursor_before:
-                next_before = cursor_before - 1
-            if after_utc is not None and next_before < after_utc:
-                break
-            cursor_before = next_before
+                # Adaptive pacing + floored page size (auto -> 100 -> 50):
+                # Live runs showed Arctic Shift HTTP 422 is triggered by request rate / server
+                # load rather than small page sizes, so we never drop below limit=50 and instead
+                # gently increase inter-page delay when retries occur, recovering after 20 clean pages.
+                used_limit = _LAST_USED_LIMIT if _LAST_USED_LIMIT is not None else limit
+                retries_this_page = _LAST_RETRY_COUNT
+                if retries_this_page > 0:
+                    clean_pages_at_state = 0
+                    if (
+                        _limit_rank(used_limit) < _limit_rank(adaptive_limit)
+                        and _limit_rank(used_limit) >= MIN_STEPDOWN_LIMIT
+                    ):
+                        adaptive_limit = used_limit
+                    old_delay = current_delay
+                    if settings.request_delay_seconds > 0:
+                        current_delay = min(
+                            settings.max_adaptive_delay_seconds, round(current_delay + 1.5, 2)
+                        )
+                    _flush_dots_newline()
+                    if current_delay > old_delay:
+                        print(
+                            f"    [Adaptive pacing: slowing delay {old_delay:.1f}s -> {current_delay:.1f}s "
+                            f"(limit={adaptive_limit}) for {ADAPTIVE_HOLD_CLEAN_PAGES} clean pages]",
+                            flush=True,
+                        )
+                    else:
+                        print(
+                            f"    [Adaptive pacing: holding delay {current_delay:.1f}s "
+                            f"(limit={adaptive_limit}) for {ADAPTIVE_HOLD_CLEAN_PAGES} clean pages]",
+                            flush=True,
+                        )
+                elif (
+                    _limit_rank(adaptive_limit) < _limit_rank(settings.page_limit)
+                    or current_delay > settings.request_delay_seconds
+                ):
+                    clean_pages_at_state += 1
+                    if clean_pages_at_state >= ADAPTIVE_HOLD_CLEAN_PAGES:
+                        old_limit = adaptive_limit
+                        old_delay = current_delay
+                        if _limit_rank(adaptive_limit) < _limit_rank(settings.page_limit):
+                            adaptive_limit = _step_up_limit_value(adaptive_limit, settings.page_limit)
+                        if current_delay > settings.request_delay_seconds:
+                            current_delay = max(
+                                settings.request_delay_seconds, round(current_delay - 1.0, 2)
+                            )
+                        _flush_dots_newline()
+                        print(
+                            f"    [Adaptive pacing: {clean_pages_at_state} clean pages — "
+                            f"probing limit {old_limit} -> {adaptive_limit}, "
+                            f"delay {old_delay:.1f}s -> {current_delay:.1f}s]",
+                            flush=True,
+                        )
+                        clean_pages_at_state = 0
 
-            if current_delay > 0:
-                time.sleep(current_delay)
+                items = payload.get("data") or []
+                if not items:
+                    break
+
+                page_oldest: int | None = None
+                raw_page_oldest: int | None = None
+                added_this_page = 0
+                hit_after_boundary = False
+
+                for raw in items:
+                    ts_raw = int(raw.get("created_utc") or 0)
+                    if ts_raw > 0 and (raw_page_oldest is None or ts_raw < raw_page_oldest):
+                        raw_page_oldest = ts_raw
+
+                    if after_utc is not None and ts_raw < after_utc:
+                        hit_after_boundary = True
+                        continue
+
+                    item_id = str(raw.get("id", ""))
+                    if not item_id or item_id in seen_ids:
+                        continue
+                    seen_ids.add(item_id)
+
+                    clean = (
+                        _sanitize_post(raw, sub_clean, settings.hash_salt)
+                        if kind == "posts"
+                        else _sanitize_comment(raw, sub_clean, settings.hash_salt)
+                    )
+                    ts = clean["created_utc"]
+
+                    fh.write(json.dumps(clean, ensure_ascii=False) + "\n")
+                    fetched += 1
+                    added_this_page += 1
+                    if oldest_utc is None or ts < oldest_utc:
+                        oldest_utc = ts
+                    if newest_utc is None or ts > newest_utc:
+                        newest_utc = ts
+                    if page_oldest is None or ts < page_oldest:
+                        page_oldest = ts
+
+                    if max_items is not None and fetched >= max_items:
+                        break
+
+                fh.flush()
+
+                if progress_every > 0:
+                    new_dot_bucket = fetched // DOT_EVERY_RECORDS
+                    if new_dot_bucket > last_dot_bucket:
+                        _emit_progress_dots(new_dot_bucket - last_dot_bucket)
+                        last_dot_bucket = new_dot_bucket
+
+                if progress_every > 0 and fetched >= next_progress_mark and oldest_utc is not None:
+                    _flush_dots_newline()
+                    ts_str = datetime.fromtimestamp(oldest_utc, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                    print(
+                        f"    ... {fetched:,} {kind} fetched (down to {ts_str}, "
+                        f"batch={len(items)}, delay={current_delay:.1f}s)",
+                        flush=True,
+                    )
+                    next_progress_mark = ((fetched // progress_every) + 1) * progress_every
+
+                if hit_after_boundary:
+                    break
+                if raw_page_oldest is None:
+                    break
+
+                # Advance cursor backwards safely; avoid infinite loop on identical timestamps
+                anchor = page_oldest if page_oldest is not None else raw_page_oldest
+                next_before = anchor
+                if cursor_before is not None and next_before >= cursor_before:
+                    next_before = cursor_before - 1
+                if after_utc is not None and next_before < after_utc:
+                    break
+                cursor_before = next_before
+
+                if current_delay > 0:
+                    time.sleep(current_delay)
+    finally:
+        _flush_dots_newline()
 
     return FetchResult(
         subreddit=sub_clean,

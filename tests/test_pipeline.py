@@ -614,6 +614,54 @@ def test_fetch_uses_limit_auto_and_adapts_delay_on_retry(tmp_path: Path, monkeyp
     assert "limit=25" in seen_small[0]
 
 
+def test_fetch_progress_dots_emit_per_100_records(tmp_path: Path, monkeypatch, capsys) -> None:
+    from reddit_research import fetch as fetch_mod
+
+    settings = Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "test.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+        request_delay_seconds=0.0,
+    )
+    pages = [
+        [
+            {"id": f"c_{i}", "subreddit": "biohackers", "author": "a", "created_utc": 2000 - i, "body": "x"}
+            for i in range(150)
+        ],
+        [
+            {"id": f"c_{150 + i}", "subreddit": "biohackers", "author": "a", "created_utc": 1800 - i, "body": "x"}
+            for i in range(100)
+        ],
+        [],
+    ]
+    idx = 0
+
+    def fake_get_json(_url: str, _settings: Settings) -> dict:
+        nonlocal idx
+        batch = pages[idx]
+        idx += 1
+        return {"data": batch}
+
+    monkeypatch.setattr(fetch_mod, "_http_get_json", fake_get_json)
+
+    fetch_mod.fetch_kind(
+        "biohackers",
+        "comments",
+        settings,
+        output_path=tmp_path / "dots.jsonl",
+        progress_every=200,
+    )
+    captured = capsys.readouterr().out
+    lines = captured.splitlines()
+    # 250 items fetched across 2 pages (150 then 100) -> 2 dots (`..`) cleanly closed before progress line
+    assert lines[0] == "    .."
+    assert "... 250 comments fetched" in lines[1]
+    assert fetch_mod._DOTS_OPEN is False
+
+
 
 
 
