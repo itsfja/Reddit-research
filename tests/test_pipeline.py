@@ -260,8 +260,10 @@ def test_bloodwork_lab_values_rejected_as_doses() -> None:
     assert parse_doses(lab_text) == []
 
 
-def test_local_llm_spend_guardrail_and_indication_separation(tmp_path: Path) -> None:
+def test_local_llm_spend_guardrail_and_indication_separation(tmp_path: Path, monkeypatch) -> None:
+    import socket
     import pytest
+    from reddit_research import extract_llm as llm_mod
     from reddit_research.extract_llm import (
         LLMExtractionPayload,
         LLMMention,
@@ -272,14 +274,41 @@ def test_local_llm_spend_guardrail_and_indication_separation(tmp_path: Path) -> 
     )
     from reddit_research.store import connect_db
 
-    # Localhost & private LAN allowed; cloud APIs strictly blocked by default
+    # Mock DNS resolution so tests verify *.local/*.lan are actually resolved (Issue #14)
+    fake_dns: dict[str, list[str]] = {
+        "proxmox.local": ["192.168.1.50"],
+        "ollama.lan": ["10.0.0.12"],
+        "evil.local": ["93.184.216.34"],
+        "mixed.lan": ["192.168.1.50", "8.8.8.8"],
+        "api.openai.com": ["104.18.7.192"],
+    }
+
+    def fake_getaddrinfo(host: str, port: int, *_args, **_kwargs):
+        ips = fake_dns.get(host)
+        if ips is None:
+            raise socket.gaierror(f"unresolved: {host}")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in ips]
+
+    monkeypatch.setattr(llm_mod.socket, "getaddrinfo", fake_getaddrinfo)
+
+    # Localhost, private literal IPs, and private-resolving LAN hostnames allowed
     assert is_local_or_lan_url("http://127.0.0.1:11434/v1/chat/completions") is True
     assert is_local_or_lan_url("http://localhost:11434/v1/chat/completions") is True
     assert is_local_or_lan_url("http://192.168.1.50:11434/v1/chat/completions") is True
+    assert is_local_or_lan_url("http://proxmox.local:11434/v1/chat/completions") is True
+    assert is_local_or_lan_url("http://ollama.lan:11434/v1/chat/completions") is True
+
+    # Public IPs, public-resolving *.local, mixed private+public, and unresolvable hosts blocked
     assert is_local_or_lan_url("https://api.openai.com/v1/chat/completions") is False
+    assert is_local_or_lan_url("http://evil.local:11434/v1/chat/completions") is False
+    assert is_local_or_lan_url("http://mixed.lan:11434/v1/chat/completions") is False
+    assert is_local_or_lan_url("http://unresolvable.local:11434/v1/chat/completions") is False
+    assert is_local_or_lan_url("http://0.0.0.0:11434/v1/chat/completions") is False
 
     with pytest.raises(ValueError, match="£0 external spend policy"):
         call_local_llm("test", "", endpoint="https://api.openai.com/v1/chat/completions")
+    with pytest.raises(ValueError, match="£0 external spend policy"):
+        call_local_llm("test", "", endpoint="http://evil.local:11434/v1/chat/completions")
 
     # Strips Qwen3 <think> blocks and markdown fences cleanly
     cleaned = _strip_json_fences('<think>reasoning here</think>\n```json\n{"mentions": []}\n```')

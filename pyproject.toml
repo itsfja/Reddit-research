@@ -7,6 +7,7 @@ name = "reddit-research"
 version = "0.1.0"
 description = "Zero-cost pilot pipeline to analyse biohacking product usage, patterns, and side effects from Reddit."
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "duckdb>=1.1.0",
