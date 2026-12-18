@@ -8,12 +8,16 @@ can join and aggregate millions of Reddit comments in seconds.
 from __future__ import annotations
 
 import json
+import logging
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
 
 from .config import DELETED_MARKERS, Settings
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -23,6 +27,8 @@ class LoadSummary:
     comments_loaded: int
     posts_skipped: int
     comments_skipped: int
+    malformed_posts: int = 0
+    malformed_comments: int = 0
 
 
 SCHEMA_SQL = """
@@ -152,8 +158,17 @@ def _ensure_extracted_table_columns(conn: duckdb.DuckDBPyConnection) -> None:
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'product_mentions'"
         ).fetchall()
     }
-    if existing and ("category" not in existing or "routes_json" not in existing):
-        # Derived tables are rebuilt cleanly by `reddit-research extract`
+    missing = [col for col in ("category", "routes_json") if col not in existing]
+    if existing and missing:
+        msg = (
+            f"Schema mismatch on `product_mentions` (missing columns: {', '.join(missing)}). "
+            "Dropping and recreating derived tables `product_mentions` and `dose_events`. "
+            "Raw tables (`posts`, `comments`, `backfill_progress`, `llm_extractions`) are preserved. "
+            "Run `reddit-research backup --dest <folder>` before upgrading if you need a snapshot, "
+            "and rebuild derived tables with `reddit-research extract`."
+        )
+        logger.warning(msg)
+        warnings.warn(msg, UserWarning, stacklevel=2)
         conn.execute("DROP TABLE IF EXISTS product_mentions")
         conn.execute("DROP TABLE IF EXISTS dose_events")
 
@@ -189,6 +204,8 @@ def load_jsonl_files(
     posts_skipped = 0
     comments_loaded = 0
     comments_skipped = 0
+    malformed_posts = 0
+    malformed_comments = 0
 
     try:
         if posts_file and posts_file.exists():
@@ -198,7 +215,24 @@ def load_jsonl_files(
                     line = line.strip()
                     if not line:
                         continue
-                    rec = json.loads(line)
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        posts_skipped += 1
+                        malformed_posts += 1
+                        continue
+                    if not isinstance(rec, dict) or not rec.get("id"):
+                        posts_skipped += 1
+                        malformed_posts += 1
+                        continue
+                    try:
+                        created_utc = int(rec.get("created_utc", 0))
+                        score = int(rec.get("score", 0))
+                        num_comments = int(rec.get("num_comments", 0))
+                    except (TypeError, ValueError):
+                        posts_skipped += 1
+                        malformed_posts += 1
+                        continue
                     author_hash = str(rec.get("author_hash", "DELETED"))
                     title = str(rec.get("title", ""))
                     selftext = str(rec.get("selftext", ""))
@@ -212,13 +246,17 @@ def load_jsonl_files(
                             str(rec["id"]),
                             str(rec.get("subreddit", sub_clean)).lower(),
                             author_hash,
-                            int(rec.get("created_utc", 0)),
+                            created_utc,
                             title,
                             selftext,
-                            int(rec.get("score", 0)),
-                            int(rec.get("num_comments", 0)),
+                            score,
+                            num_comments,
                         )
                     )
+            if malformed_posts:
+                msg = f"Skipped {malformed_posts} malformed line(s) while loading {posts_file}."
+                logger.warning(msg)
+                warnings.warn(msg, UserWarning, stacklevel=2)
             if post_rows:
                 conn.executemany(
                     """
@@ -237,7 +275,23 @@ def load_jsonl_files(
                     line = line.strip()
                     if not line:
                         continue
-                    rec = json.loads(line)
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        comments_skipped += 1
+                        malformed_comments += 1
+                        continue
+                    if not isinstance(rec, dict) or not rec.get("id"):
+                        comments_skipped += 1
+                        malformed_comments += 1
+                        continue
+                    try:
+                        created_utc = int(rec.get("created_utc", 0))
+                        score = int(rec.get("score", 0))
+                    except (TypeError, ValueError):
+                        comments_skipped += 1
+                        malformed_comments += 1
+                        continue
                     author_hash = str(rec.get("author_hash", "DELETED"))
                     body = str(rec.get("body", ""))
                     if not _is_usable_author(author_hash) or not _is_usable_text(body):
@@ -251,11 +305,15 @@ def load_jsonl_files(
                             link_id,
                             str(rec.get("parent_id", "")),
                             author_hash,
-                            int(rec.get("created_utc", 0)),
+                            created_utc,
                             body,
-                            int(rec.get("score", 0)),
+                            score,
                         )
                     )
+            if malformed_comments:
+                msg = f"Skipped {malformed_comments} malformed line(s) while loading {comments_file}."
+                logger.warning(msg)
+                warnings.warn(msg, UserWarning, stacklevel=2)
             if comment_rows:
                 conn.executemany(
                     """
@@ -275,6 +333,8 @@ def load_jsonl_files(
         comments_loaded=comments_loaded,
         posts_skipped=posts_skipped,
         comments_skipped=comments_skipped,
+        malformed_posts=malformed_posts,
+        malformed_comments=malformed_comments,
     )
 
 
