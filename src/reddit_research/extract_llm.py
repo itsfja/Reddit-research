@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -215,17 +216,46 @@ CRITICAL RULES:
 """
 
 
+def _is_local_or_private_ip(addr: str) -> bool:
+    """Return True only for loopback or private LAN IPs (excluding unspecified/multicast)."""
+    cleaned = addr.split("%", 1)[0]  # Strip optional IPv6 scope ID (e.g. fe80::1%eth0)
+    try:
+        ip = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return False
+    return (ip.is_loopback or ip.is_private) and not ip.is_unspecified and not ip.is_multicast
+
+
 def is_local_or_lan_url(url: str) -> bool:
-    """Return True only if URL points to localhost or an RFC-1918 private LAN host."""
+    """Return True only if URL resolves strictly to localhost or private LAN IPs.
+
+    Hostnames (including `*.local` / `*.lan`) are resolved via `socket.getaddrinfo`
+    and EVERY returned IP must be loopback or RFC-1918/private. Unresolvable hosts
+    fail closed (return False) so the £0 external spend guardrail cannot be bypassed
+    via public DNS or rebinding.
+    """
     parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
     host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
     if host in {"localhost", "127.0.0.1", "::1"}:
         return True
     try:
-        ip = ipaddress.ip_address(host)
-        return ip.is_private or ip.is_loopback
+        ipaddress.ip_address(host.split("%", 1)[0])
+        return _is_local_or_private_ip(host)
     except ValueError:
-        return host.endswith(".local") or host.endswith(".lan")
+        pass
+
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 80, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    resolved_ips = [str(info[4][0]) for info in infos if info[4]]
+    return bool(resolved_ips) and all(_is_local_or_private_ip(ip) for ip in resolved_ips)
 
 
 def _strip_json_fences(raw_text: str) -> str:

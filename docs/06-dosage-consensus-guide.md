@@ -53,3 +53,25 @@ For any compound with at least **2 populated buckets** (≥ 3 unique users per b
 | **`Fluctuating / no convergence yet`** | Spread bounced around without a clear tightening or widening trend yet. |
 
 > **Pilot caveat:** Over a short 1–4 month pilot, you will mostly see early directional hints. Once we run a full multi-year historical backfill, the quarterly convergence curves will show true multi-year shifts (for example, how Retatrutide or BPC-157 dosing norms evolved from 2023 to 2026!).
+
+---
+
+## 4. Appendix: How to Read Side-Effect Signals (ROR Methodology & Caveats)
+
+Alongside dosage consensus, our reports and dashboard calculate a **Reporting Odds Ratio (ROR)** for each `(product, side_effect)` pair. This metric is borrowed from real-world pharmacovigilance (e.g., FDA FAERS / MHRA Yellow Card spontaneous-report databases), and—just like FAERS—it measures **disproportionate co-reporting in a self-selected community**, **not** clinical incidence or proof of causation.
+
+Keep these four methodological caveats firmly in mind when reading any ROR table:
+
+1. **Product-mentioning population restriction (comparator group):**
+   Currently, the background denominator consists of distinct users who mentioned *at least one tracked biohacking product* in the subreddit—not a random sample of healthy non-users or non-product threads. An `ROR > 2.0` therefore means *"people discussing Product X mention Symptom Y more than twice as often as people discussing other biohacking compounds in the same subreddit"*, not *"Product X doubles your medical risk of Symptom Y"*.
+2. **Message-level co-occurrence vs. user-level exposure:**
+   To avoid false links from massive stack lists, the pipeline pairs a product and symptom when they appear in the **same message** (capped at `stack_size ≤ 4` compounds per message) and deduplicates by anonymised user (`cell a`), while measuring overall compound exposure across **any message** by that user (`cell b`). That is a practical pharmacovigilance heuristic for noisy Reddit threads, but it mixes message-level co-occurrence with user-level exposure—so ROR numbers should be compared *relatively* across compounds rather than treated as exact clinical odds ratios.
+3. **Multiple comparisons & 95% confidence interval (`CI`) interpretation:**
+   Scanning dozens or hundreds of `(product, symptom)` pairs at once means some pairs will cross `ROR > 2.0` purely by chance (the **multiplicity problem**). Always read the **95% CI** alongside the point estimate:
+   - If the lower bound **`ci_low ≤ 1.0`**, the signal is **not statistically distinguishable from noise** even if the headline ROR looks large.
+   - Until formal multiple-comparison correction (e.g., Benjamini–Hochberg FDR) is enabled, treat high-ROR pairs as **hypothesis-generating leads** to verify by reading source context or checking Stage-B local Qwen extractions—never as standalone proof.
+4. **Small-`n` instability, reporting bias & confounding by indication:**
+   - **Small `n`:** With `n = 3–5` users (the default exploratory floor), a single Reddit comment can swing an ROR dramatically and produce huge confidence intervals (e.g., `0.8–45.0`). Put much more weight on signals backed by **10+ distinct users** with a tight CI well above `1.0`.
+   - **Notoriety / self-selection bias:** Redditors post when something notable or unpleasant happens and rarely write *"Took magnesium today, nothing happened."* Conversely, viral topics (like Retatrutide skin sensitivity / allodynia) prompt users to chime in more frequently.
+   - **Confounding by indication:** People take compounds *for* pre-existing conditions (e.g., Selank *for* anxiety, GHK-Cu *for* hair loss). While our Stage-A negation/indication rules and Stage-B local Qwen extractor filter most of these out, residual confounding is always possible in raw text.
+
