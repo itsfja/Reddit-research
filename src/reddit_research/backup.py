@@ -44,6 +44,11 @@ class BackupSummary:
     table_counts: dict[str, int]
 
 
+def _sql_quote_literal(value: str) -> str:
+    """Safely quote a string literal for DuckDB SQL by doubling single quotes."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -82,7 +87,7 @@ def backup_database(
             table_counts[tbl] = cnt
             if include_parquet:
                 pq_path = (parquet_dir / f"{tbl}.parquet").resolve().as_posix()
-                conn.execute(f"COPY {tbl} TO '{pq_path}' (FORMAT PARQUET, COMPRESSION ZSTD)")
+                conn.execute(f"COPY {tbl} TO {_sql_quote_literal(pq_path)} (FORMAT PARQUET, COMPRESSION ZSTD)")
         conn.execute("CHECKPOINT")
     finally:
         conn.close()
