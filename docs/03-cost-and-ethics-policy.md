@@ -38,8 +38,8 @@ and wait for explicit approval before making a single paid API call.
 
 Reddit posts in biohacking communities contain sensitive, self-disclosed health information (medications, mental health symptoms, dosages, lab results). Even though the posts are public:
 
-1. **Hash usernames immediately on download:**  
-   `fetch.py` replaces every `author` string with a salted one-way SHA-256 hash (`author_hash`) before saving locally. Real Reddit usernames are never stored in our database or reports.
+1. **Pseudonymise usernames immediately on download:**  
+   `fetch.py` replaces every `author` string with a **pseudonymised keyed/salted SHA-256 hash** (`author_hash`) before saving locally. Real Reddit usernames are never stored in our database or reports. Because low-entropy usernames can be brute-forced if the salt is known (tracked in issue `#25`), this is **pseudonymisation**, not mathematically irreversible anonymisation — do not treat the local database as anonymous. *(The `REDDIT_RESEARCH_HASH_SALT` rotation is deferred until the active backfill finishes so user IDs remain consistent across months.)*
 2. **Never commit raw Reddit data to GitHub:**  
    `data/raw/`, `data/db/`, `*.jsonl`, and `*.duckdb` are strictly `.gitignore`d. Only code, configuration dictionaries, documentation, and **aggregated, anonymised statistics** (never raw post dumps or identifying quotes) belong in this repository.
 3. **Respect polite rate limits:**  

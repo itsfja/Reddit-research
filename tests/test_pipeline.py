@@ -122,14 +122,32 @@ def test_dosage_consensus_and_convergence_verdicts() -> None:
 
 
 def test_ror_calculation() -> None:
+    from reddit_research.analyze import benjamini_hochberg, fisher_exact_two_sided
+
+    # Standardised Haldane-Anscombe (+0.5) applied to ALL cells (Issue #27)
     ror, lo, hi = compute_ror(20, 30, 10, 200)
-    assert abs(ror - (4000 / 300)) < 1e-6
+    expected = (20.5 * 200.5) / (30.5 * 10.5)
+    assert abs(ror - expected) < 1e-6
     assert lo > 1.0
     assert hi > ror
 
     ror_zero, lo_z, hi_z = compute_ror(5, 0, 10, 100)
-    assert ror_zero > 1.0
+    expected_zero = (5.5 * 100.5) / (0.5 * 10.5)
+    assert abs(ror_zero - expected_zero) < 1e-6
     assert lo_z < ror_zero < hi_z
+
+    # Exact two-sided Fisher's exact test boundary checks (stdlib only)
+    assert abs(fisher_exact_two_sided(3, 1, 1, 3) - (17 / 35)) < 1e-6  # ~0.485714
+    assert abs(fisher_exact_two_sided(5, 5, 5, 5) - 1.0) < 1e-9
+    assert fisher_exact_two_sided(0, 10, 10, 0) < 1e-4
+
+    # Benjamini-Hochberg FDR adjustment (Issue #26)
+    qs = benjamini_hochberg([0.001, 0.02, 0.04, 0.50])
+    assert qs[0] < 0.05
+    assert abs(qs[0] - 0.004) < 1e-9
+    assert abs(qs[1] - 0.04) < 1e-9
+    assert abs(qs[2] - (0.04 * 4 / 3)) < 1e-9
+    assert abs(qs[3] - 0.50) < 1e-9
 
 
 def test_end_to_end_local_pipeline_with_consensus_and_comparison(tmp_path: Path) -> None:
@@ -689,6 +707,158 @@ def test_fetch_progress_dots_emit_per_100_records(tmp_path: Path, monkeypatch, c
     assert lines[0] == "    .."
     assert "... 250 comments fetched" in lines[1]
     assert fetch_mod._DOTS_OPEN is False
+
+
+def test_classify_experience_prioritises_questions() -> None:
+    # Issue #19: question patterns must win over incidental first-hand phrases like "I take"
+    assert classify_experience("What dose should I take?") == "question"
+    assert classify_experience("Should I take 5g creatine daily?") == "question"
+    assert classify_experience("I take magnesium, is it safe to add zinc?") == "question"
+    assert classify_experience("I took 400mg magnesium and slept great.") == "first_hand"
+    assert classify_experience("Magnesium glycinate is widely discussed.") == "general"
+
+
+def test_non_product_symptoms_and_user_level_ror_table(tmp_path: Path) -> None:
+    from reddit_research.analyze import _compute_ror_signals
+    from reddit_research.store import connect_db
+
+    settings = Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "ror_test.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+    )
+    sub_dir = settings.raw_dir / "biohacking"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    posts = [
+        # 2 users mention ashwagandha + anhedonia
+        {"id": "p1", "subreddit": "biohacking", "author_hash": "u1", "created_utc": 1760000000, "title": "Ashwagandha caused anhedonia", "selftext": "", "score": 1, "num_comments": 0},
+        {"id": "p2", "subreddit": "biohacking", "author_hash": "u2", "created_utc": 1760000001, "title": "Ashwagandha gave me emotional blunting", "selftext": "", "score": 1, "num_comments": 0},
+        # 1 user mentions ashwagandha only
+        {"id": "p3", "subreddit": "biohacking", "author_hash": "u3", "created_utc": 1760000002, "title": "Ashwagandha 600mg daily", "selftext": "", "score": 1, "num_comments": 0},
+        # 1 user mentions anhedonia WITHOUT any product (Issue #20!)
+        {"id": "p4", "subreddit": "biohacking", "author_hash": "u4", "created_utc": 1760000003, "title": "Feeling awful anhedonia lately", "selftext": "", "score": 1, "num_comments": 0},
+        # 1 user mentions neither product nor symptom
+        {"id": "p5", "subreddit": "biohacking", "author_hash": "u5", "created_utc": 1760000004, "title": "Just started reading this sub", "selftext": "", "score": 1, "num_comments": 0},
+    ]
+    (sub_dir / "posts.jsonl").write_text("\n".join(json.dumps(x) for x in posts) + "\n", encoding="utf-8")
+    load_jsonl_into_db("biohacking", settings)
+    run_extraction("biohacking", settings)
+
+    conn = connect_db(settings)
+    try:
+        # Non-product message p4 MUST now have a symptom_mentions row (Issue #20)
+        p4_syms = conn.execute("SELECT symptom FROM symptom_mentions WHERE message_id = 'p4'").fetchall()
+        assert p4_syms == [("anhedonia_blunting",)]
+
+        exposed, signals = _compute_ror_signals(conn, "biohacking", first_hand_only=False, min_signal_users=2)
+    finally:
+        conn.close()
+
+    assert exposed == 3  # u1, u2, u3
+    sig = next(s for s in signals if s.compound == "ashwagandha" and s.symptom == "anhedonia_blunting")
+    assert (sig.users_both, sig.users_product_only, sig.users_symptom_only, sig.users_neither) == (2, 1, 1, 1)
+    assert sig.users_both + sig.users_product_only + sig.users_symptom_only + sig.users_neither == 5
+    assert sig.small_cell is True
+    assert sig.significant_ci is False  # very small n -> CI crosses 1
+    assert 0.0 <= sig.p_value <= 1.0
+    assert 0.0 <= sig.fdr_q <= 1.0
+
+    report_text = generate_report("biohacking", settings, min_signal_users=2, min_dose_users=1).read_text(encoding="utf-8")
+    assert "FDR q" in report_text
+    assert "not sig. (CI≤1)" in report_text
+    assert "small n (<10)" in report_text
+    assert "## 11. Extraction Provenance" in report_text
+
+
+def test_provenance_split_and_cross_post_dedup_in_compare(tmp_path: Path) -> None:
+    from reddit_research.dashboard import collect_dashboard_payload
+    from reddit_research.extract_llm import LLMExtractionPayload, LLMMention, apply_llm_extractions_to_tables
+    from reddit_research.store import connect_db
+
+    settings = Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "cmp_test.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+    )
+    for idx, sub in enumerate(("biohacking", "biohackers")):
+        sub_dir = settings.raw_dir / sub
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        posts = [
+            # Identical cross-post by u_cross across both subreddits
+            {
+                "id": f"cross_{idx}",
+                "subreddit": sub,
+                "author_hash": "u_cross",
+                "created_utc": 1760000000 + idx,
+                "title": "Creatine 5g daily experience",
+                "selftext": "I take 5g creatine daily.",
+                "score": 10,
+                "num_comments": 0,
+            },
+            # Subreddit-specific post
+            {
+                "id": f"uniq_{idx}",
+                "subreddit": sub,
+                "author_hash": f"u_only_{idx}",
+                "created_utc": 1760000100 + idx,
+                "title": "Ashwagandha 600mg gave me headache",
+                "selftext": "",
+                "score": 5,
+                "num_comments": 0,
+            },
+        ]
+        (sub_dir / "posts.jsonl").write_text("\n".join(json.dumps(x) for x in posts) + "\n", encoding="utf-8")
+        load_jsonl_into_db(sub, settings)
+        run_extraction(sub, settings)
+
+    # Apply one LLM extraction row in biohacking so tables are mixed rule + LLM
+    payload = LLMExtractionPayload(
+        mentions=[
+            LLMMention(
+                product_raw="ashwagandha",
+                experience_type="first_hand",
+                dose_value=600.0,
+                dose_unit="mg",
+                side_effects=["headache"],
+                benefits=[],
+                indications=[],
+                evidence_quote="Ashwagandha 600mg gave me headache",
+            )
+        ]
+    )
+    conn = connect_db(settings)
+    conn.execute(
+        "INSERT INTO llm_extractions VALUES (?, ?, ?, ?, ?)",
+        ["uniq_0", "biohacking", "qwen2.5:14b", payload.model_dump_json(), 1760000200],
+    )
+    conn.close()
+    apply_llm_extractions_to_tables("biohacking", settings, model_name="qwen2.5:14b")
+
+    cmp_text = generate_comparison_report(["biohacking", "Biohackers"], settings, min_signal_users=1, min_dose_users=1).read_text(encoding="utf-8")
+    assert "Combined (deduplicated)" in cmp_text
+    assert "**1** distinct user(s) appear in ≥2 subreddits" in cmp_text
+    assert "**1** post(s) share the same author and normalised title" in cmp_text
+    assert "rule=" in cmp_text and "llm=1 symptom rows" in cmp_text
+
+    dash_payload = collect_dashboard_payload(["biohacking", "Biohackers"], settings, min_signal_users=1, min_dose_users=1)
+    assert dash_payload["data"]["biohacking"]["provenance"]["symptom_llm"] == 1
+    assert dash_payload["data"]["biohacking"]["provenance"]["dose_llm"] == 1
+
+
+def test_cli_small_n_defaults_raised() -> None:
+    from reddit_research.cli import build_parser
+
+    parser = build_parser()
+    for cmd in ("analyze", "compare", "dashboard", "run-pilot"):
+        args = parser.parse_args([cmd])
+        assert args.min_users == 5
+        assert args.min_dose_users == 5
 
 
 

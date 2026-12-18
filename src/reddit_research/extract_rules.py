@@ -269,12 +269,19 @@ def load_symptom_patterns(path: Path) -> list[SymptomPattern]:
 
 
 def classify_experience(text: str) -> str:
-    """Classify a message as first_hand, question, or general."""
+    """Classify a message as question, first_hand, or general.
+
+    Priority order:
+    1. ``question`` — questions (e.g. "What dose should I take?") often contain
+       first-hand substrings like "I take", so check question patterns first.
+    2. ``first_hand`` — personal-experience statements.
+    3. ``general`` — everything else.
+    """
     clean = normalise_text(text)
-    if FIRST_HAND_REGEX.search(clean):
-        return "first_hand"
     if QUESTION_REGEX.search(clean):
         return "question"
+    if FIRST_HAND_REGEX.search(clean):
+        return "first_hand"
     return "general"
 
 
@@ -551,22 +558,23 @@ def run_extraction(subreddit: str, settings: Settings) -> ExtractionSummary:
                         )
                     )
 
-            if products:
-                for symptom, polarity, negated, alias in match_symptoms(text, symptom_patterns):
-                    symptom_rows.append(
-                        (
-                            msg_id,
-                            msg_type,
-                            sub,
-                            author_hash,
-                            created_utc,
-                            symptom,
-                            polarity,
-                            negated,
-                            alias,
-                            exp_type,
-                        )
+            # Record symptom mentions from ALL messages (not just product-matched ones)
+            # so side-effect ROR has an unbiased corpus-wide symptom baseline (Issue #20).
+            for symptom, polarity, negated, alias in match_symptoms(text, symptom_patterns):
+                symptom_rows.append(
+                    (
+                        msg_id,
+                        msg_type,
+                        sub,
+                        author_hash,
+                        created_utc,
+                        symptom,
+                        polarity,
+                        negated,
+                        alias,
+                        exp_type,
                     )
+                )
 
         if product_rows:
             conn.executemany(

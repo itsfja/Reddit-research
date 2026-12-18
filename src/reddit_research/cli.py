@@ -157,23 +157,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_ana = sub.add_parser("analyze", help="Generate an anonymised Markdown analytics report.")
     p_ana.add_argument("--subreddit", default="biohacking")
     p_ana.add_argument("--out", type=Path, default=None, help="Output Markdown report path")
-    p_ana.add_argument("--min-users", type=int, default=3, help="Minimum distinct users for ROR table")
-    p_ana.add_argument("--min-dose-users", type=int, default=3, help="Minimum distinct users for dosage consensus")
+    p_ana.add_argument("--min-users", type=int, default=5, help="Minimum distinct users for ROR table (default: 5)")
+    p_ana.add_argument("--min-dose-users", type=int, default=5, help="Minimum distinct users for dosage consensus (default: 5)")
     p_ana.add_argument("--first-hand-only", action="store_true", help="Restrict report to first-hand mentions")
 
     # compare
     p_cmp = sub.add_parser("compare", help="Compare two or more loaded subreddits side-by-side.")
     p_cmp.add_argument("--subreddits", nargs="+", default=["biohacking", "Biohackers"])
     p_cmp.add_argument("--out", type=Path, default=None)
-    p_cmp.add_argument("--min-users", type=int, default=3)
-    p_cmp.add_argument("--min-dose-users", type=int, default=3)
+    p_cmp.add_argument("--min-users", type=int, default=5)
+    p_cmp.add_argument("--min-dose-users", type=int, default=5)
 
     # dashboard
     p_dash = sub.add_parser("dashboard", help="Build a standalone offline-friendly interactive HTML dashboard.")
     p_dash.add_argument("--subreddits", nargs="+", default=["biohacking", "Biohackers"])
     p_dash.add_argument("--out", type=Path, default=None, help="Output HTML file (default: reports/dashboard.html)")
-    p_dash.add_argument("--min-users", type=int, default=3)
-    p_dash.add_argument("--min-dose-users", type=int, default=3)
+    p_dash.add_argument("--min-users", type=int, default=5)
+    p_dash.add_argument("--min-dose-users", type=int, default=5)
 
     # run-pilot
     p_pilot = sub.add_parser("run-pilot", help="Run fetch -> load -> extract -> analyze end-to-end.")
@@ -181,8 +181,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_pilot.add_argument("--days", type=int, default=30)
     p_pilot.add_argument("--max-posts", type=int, default=500)
     p_pilot.add_argument("--max-comments", type=int, default=3000)
-    p_pilot.add_argument("--min-users", type=int, default=3)
-    p_pilot.add_argument("--min-dose-users", type=int, default=3)
+    p_pilot.add_argument("--min-users", type=int, default=5)
+    p_pilot.add_argument("--min-dose-users", type=int, default=5)
     p_pilot.add_argument("--first-hand-only", action="store_true")
     p_pilot.add_argument("--out", type=Path, default=None)
 

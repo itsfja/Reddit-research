@@ -17,6 +17,12 @@ from .config import Settings
 from .store import connect_db
 
 
+DEFAULT_MIN_USERS = 5
+SMALL_N_THRESHOLD = 10
+SMALL_CELL_THRESHOLD = 5
+WIDE_CI_RATIO = 10.0
+
+
 @dataclass(frozen=True)
 class RORSignal:
     compound: str
@@ -29,6 +35,12 @@ class RORSignal:
     ci_low: float
     ci_high: float
     single_agent_users: int
+    p_value: float = 1.0
+    fdr_q: float = 1.0
+    small_cell: bool = False
+    wide_ci: bool = False
+    significant_ci: bool = False
+    significant_fdr: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,16 +81,19 @@ class DosageConvergence:
     trend_label: str
 
 
-def compute_ror(a: int, b: int, c: int, d: int) -> tuple[float, float, float]:
+def compute_ror(
+    a: int, b: int, c: int, d: int, *, correction: float = 0.5
+) -> tuple[float, float, float]:
     """Compute Reporting Odds Ratio (ROR) and its 95% confidence interval.
 
-    Uses Haldane-Anscombe (+0.5) continuity correction when any cell is zero
-    so the maths never divides by zero.
+    Standardised convention (Issue #27): ALWAYS applies the Haldane-Anscombe
+    continuity correction (`+0.5` by default) to all four cells of the 2x2 table
+    so estimates are consistent across zero-cell and non-zero-cell tables.
     """
-    if min(a, b, c, d) == 0:
-        a_f, b_f, c_f, d_f = a + 0.5, b + 0.5, c + 0.5, d + 0.5
-    else:
-        a_f, b_f, c_f, d_f = float(a), float(b), float(c), float(d)
+    a_f = a + correction
+    b_f = b + correction
+    c_f = c + correction
+    d_f = d + correction
 
     ror = (a_f * d_f) / (b_f * c_f)
     se = math.sqrt((1.0 / a_f) + (1.0 / b_f) + (1.0 / c_f) + (1.0 / d_f))
@@ -86,6 +101,126 @@ def compute_ror(a: int, b: int, c: int, d: int) -> tuple[float, float, float]:
     ci_low = math.exp(log_ror - 1.96 * se)
     ci_high = math.exp(log_ror + 1.96 * se)
     return ror, ci_low, ci_high
+
+
+def fisher_exact_two_sided(a: int, b: int, c: int, d: int) -> float:
+    """Compute exact two-sided Fisher's exact p-value for a 2x2 table (stdlib only).
+
+    Uses log-factorials (`math.lgamma`) to stay numerically stable for large counts
+    without requiring SciPy.
+    """
+    r1 = a + b
+    r2 = c + d
+    c1 = a + c
+    n = r1 + r2
+    if n == 0:
+        return 1.0
+    c2 = n - c1
+    log_num_const = (
+        math.lgamma(r1 + 1)
+        + math.lgamma(r2 + 1)
+        + math.lgamma(c1 + 1)
+        + math.lgamma(c2 + 1)
+        - math.lgamma(n + 1)
+    )
+
+    def _log_pmf(k: int) -> float:
+        return log_num_const - (
+            math.lgamma(k + 1)
+            + math.lgamma(r1 - k + 1)
+            + math.lgamma(c1 - k + 1)
+            + math.lgamma(r2 - c1 + k + 1)
+        )
+
+    k_min = max(0, r1 - c2)
+    k_max = min(r1, c1)
+    log_p_obs = _log_pmf(a)
+    cutoff = log_p_obs + 1e-12
+    p_sum = 0.0
+    for k in range(k_min, k_max + 1):
+        lp = _log_pmf(k)
+        if lp <= cutoff:
+            p_sum += math.exp(lp)
+    return min(1.0, p_sum)
+
+
+def benjamini_hochberg(p_values: list[float]) -> list[float]:
+    """Compute Benjamini-Hochberg FDR-adjusted q-values for a list of p-values."""
+    m = len(p_values)
+    if m == 0:
+        return []
+    indexed = sorted(enumerate(p_values), key=lambda pair: pair[1])
+    q_sorted = [0.0] * m
+    running_min = 1.0
+    for rev_idx in range(m - 1, -1, -1):
+        rank = rev_idx + 1
+        _, p = indexed[rev_idx]
+        raw_q = (p * m) / rank
+        running_min = min(running_min, raw_q)
+        q_sorted[rev_idx] = min(1.0, max(0.0, running_min))
+    q_out = [0.0] * m
+    for sorted_idx, (orig_idx, _) in enumerate(indexed):
+        q_out[orig_idx] = q_sorted[sorted_idx]
+    return q_out
+
+
+def _is_wide_ci(ci_low: float, ci_high: float) -> bool:
+    if ci_low <= 0 or not math.isfinite(ci_high):
+        return True
+    return (ci_high / ci_low) > WIDE_CI_RATIO
+
+
+def _format_ror_flags(sig: RORSignal) -> str:
+    flags: list[str] = []
+    if not sig.significant_ci:
+        flags.append("not sig. (CI≤1)")
+    elif sig.significant_fdr:
+        flags.append("FDR sig. (q<0.05)")
+    else:
+        flags.append("CI>1 (FDR n.s.)")
+    if sig.users_both < SMALL_N_THRESHOLD:
+        flags.append(f"small n (<{SMALL_N_THRESHOLD})")
+    elif sig.small_cell:
+        flags.append(f"small cell (<{SMALL_CELL_THRESHOLD})")
+    if sig.wide_ci:
+        flags.append("wide CI")
+    return ", ".join(flags)
+
+
+def _format_dose_flags(c: DosageConsensus) -> str:
+    if c.unique_users < SMALL_N_THRESHOLD:
+        return f"small n (<{SMALL_N_THRESHOLD})"
+    return "—"
+
+
+def _get_extraction_provenance(conn, sub_clean: str) -> dict[str, int]:
+    """Count Stage-A rule vs Stage-B LLM rows in derived tables (Issue #21)."""
+    dose_rule, dose_llm = conn.execute(
+        """
+        SELECT
+            count(*) FILTER (WHERE attribution NOT LIKE 'llm:%') AS rule_cnt,
+            count(*) FILTER (WHERE attribution LIKE 'llm:%') AS llm_cnt
+        FROM dose_events
+        WHERE subreddit = ?
+        """,
+        [sub_clean],
+    ).fetchone()
+    sym_rule, sym_llm = conn.execute(
+        """
+        SELECT
+            count(*) FILTER (WHERE matched_alias NOT LIKE 'llm:%') AS rule_cnt,
+            count(*) FILTER (WHERE matched_alias LIKE 'llm:%') AS llm_cnt
+        FROM symptom_mentions
+        WHERE subreddit = ?
+        """,
+        [sub_clean],
+    ).fetchone()
+    return {
+        "dose_rule": int(dose_rule or 0),
+        "dose_llm": int(dose_llm or 0),
+        "symptom_rule": int(sym_rule or 0),
+        "symptom_llm": int(sym_llm or 0),
+    }
 
 
 def _quantile(sorted_vals: list[float], q: float) -> float:
@@ -277,8 +412,31 @@ def _compute_ror_signals(
     min_signal_users: int,
     max_stack_size: int = 4,
 ) -> tuple[int, list[RORSignal]]:
-    exp_filter_sql = "AND pm.experience_type = 'first_hand'" if first_hand_only else ""
+    """Compute consistent user-level 2x2 ROR signals across the entire usable corpus.
+
+    Population (Issues #20, #26, #27):
+    - Universe ``N`` = all distinct non-DELETED authors in ``messages_with_context``.
+    - Exposed ``U_x`` = distinct authors mentioning compound ``x`` (with ``stack_size <= max_stack_size``).
+    - Symptom ``U_y`` = distinct authors mentioning non-negated side effect ``y`` in ANY message.
+    - Cells: ``a = |U_x & U_y|``, ``b = |U_x - U_y|``, ``c = |U_y - U_x|``, ``d = N - a - b - c``.
+    - Computes Haldane-Anscombe (+0.5) ROR + 95% CI, exact two-sided Fisher p-value,
+      and Benjamini-Hochberg FDR q-value across ALL tested pairs.
+    """
+    exp_pm_sql = "AND pm.experience_type = 'first_hand'" if first_hand_only else ""
+    exp_sm_sql = "AND sm.experience_type = 'first_hand'" if first_hand_only else ""
     stack_filter_sql = f"AND pm.stack_size <= {int(max_stack_size)}"
+
+    corpus_users = int(
+        conn.execute(
+            """
+            SELECT count(DISTINCT author_hash)
+            FROM messages_with_context
+            WHERE subreddit = ? AND author_hash != 'DELETED'
+            """,
+            [sub_clean],
+        ).fetchone()[0]
+    )
+
     user_product_rows = conn.execute(
         f"""
         SELECT DISTINCT pm.author_hash, pm.compound
@@ -286,28 +444,7 @@ def _compute_ror_signals(
         WHERE pm.subreddit = ?
           AND pm.author_hash != 'DELETED'
           {stack_filter_sql}
-          {exp_filter_sql}
-        """,
-        [sub_clean],
-    ).fetchall()
-
-    user_pair_rows = conn.execute(
-        f"""
-        SELECT
-            pm.compound,
-            sm.symptom,
-            count(DISTINCT pm.author_hash) AS users_both,
-            count(DISTINCT pm.author_hash) FILTER (WHERE pm.stack_size = 1) AS single_agent_users
-        FROM product_mentions pm
-        JOIN symptom_mentions sm
-            ON pm.message_id = sm.message_id AND pm.subreddit = sm.subreddit
-        WHERE pm.subreddit = ?
-          AND pm.author_hash != 'DELETED'
-          AND sm.polarity = 'side_effect'
-          AND sm.negated = FALSE
-          {stack_filter_sql}
-          {exp_filter_sql}
-        GROUP BY pm.compound, sm.symptom
+          {exp_pm_sql}
         """,
         [sub_clean],
     ).fetchall()
@@ -316,39 +453,73 @@ def _compute_ror_signals(
         f"""
         SELECT DISTINCT sm.author_hash, sm.symptom
         FROM symptom_mentions sm
-        JOIN product_mentions pm
-            ON pm.message_id = sm.message_id AND pm.subreddit = sm.subreddit
         WHERE sm.subreddit = ?
           AND sm.author_hash != 'DELETED'
           AND sm.polarity = 'side_effect'
           AND sm.negated = FALSE
-          {stack_filter_sql}
-          {exp_filter_sql}
+          {exp_sm_sql}
         """,
         [sub_clean],
     ).fetchall()
 
-    all_exposed_users: set[str] = {u for u, _ in user_product_rows}
+    single_agent_rows = conn.execute(
+        f"""
+        SELECT
+            pm.compound,
+            sm.symptom,
+            count(DISTINCT pm.author_hash) AS single_agent_users
+        FROM product_mentions pm
+        JOIN symptom_mentions sm
+            ON pm.message_id = sm.message_id AND pm.subreddit = sm.subreddit
+        WHERE pm.subreddit = ?
+          AND pm.author_hash != 'DELETED'
+          AND pm.stack_size = 1
+          AND sm.polarity = 'side_effect'
+          AND sm.negated = FALSE
+          {exp_pm_sql}
+          {exp_sm_sql}
+        GROUP BY pm.compound, sm.symptom
+        """,
+        [sub_clean],
+    ).fetchall()
+    single_agent_map: dict[tuple[str, str], int] = {
+        (comp, sym): int(cnt) for comp, sym, cnt in single_agent_rows
+    }
+
     users_by_compound: dict[str, set[str]] = {}
+    all_exposed_users: set[str] = set()
     for u, comp in user_product_rows:
         users_by_compound.setdefault(comp, set()).add(u)
+        all_exposed_users.add(u)
 
     users_by_symptom: dict[str, set[str]] = {}
     for u, sym in user_symptom_rows:
         users_by_symptom.setdefault(sym, set()).add(u)
 
-    total_exposed = len(all_exposed_users)
+    universe_n = max(corpus_users, len(all_exposed_users))
+    raw_entries: list[tuple[str, str, int, int, int, int, float, float, float, float, int]] = []
+    p_values: list[float] = []
+
+    for comp, comp_users in users_by_compound.items():
+        for sym, sym_users in users_by_symptom.items():
+            both_users = comp_users & sym_users
+            a = len(both_users)
+            if a < min_signal_users:
+                continue
+            b = len(comp_users) - a
+            c = len(sym_users) - a
+            d = max(0, universe_n - (a + b + c))
+            ror, ci_low, ci_high = compute_ror(a, b, c, d)
+            p_val = fisher_exact_two_sided(a, b, c, d)
+            single_agent = single_agent_map.get((comp, sym), 0)
+            raw_entries.append((comp, sym, a, b, c, d, ror, ci_low, ci_high, p_val, single_agent))
+            p_values.append(p_val)
+
+    q_values = benjamini_hochberg(p_values)
     signals: list[RORSignal] = []
-    for comp, sym, users_both, single_agent in user_pair_rows:
-        if users_both < min_signal_users:
-            continue
-        comp_total = len(users_by_compound.get(comp, set()))
-        sym_total = len(users_by_symptom.get(sym, set()))
-        a = users_both
-        b = max(0, comp_total - a)
-        c = max(0, sym_total - a)
-        d = max(0, total_exposed - a - b - c)
-        ror, ci_low, ci_high = compute_ror(a, b, c, d)
+    for entry, q_val in zip(raw_entries, q_values):
+        comp, sym, a, b, c, d, ror, ci_low, ci_high, p_val, single_agent = entry
+        sig_ci = ci_low > 1.0
         signals.append(
             RORSignal(
                 compound=comp,
@@ -361,10 +532,16 @@ def _compute_ror_signals(
                 ci_low=ci_low,
                 ci_high=ci_high,
                 single_agent_users=single_agent,
+                p_value=p_val,
+                fdr_q=q_val,
+                small_cell=min(a, b, c, d) < SMALL_CELL_THRESHOLD,
+                wide_ci=_is_wide_ci(ci_low, ci_high),
+                significant_ci=sig_ci,
+                significant_fdr=(sig_ci and q_val < 0.05),
             )
         )
-    signals.sort(key=lambda s: (-s.ror, -s.users_both))
-    return total_exposed, signals
+    signals.sort(key=lambda s: (not s.significant_fdr, not s.significant_ci, -s.ror, -s.users_both))
+    return len(all_exposed_users), signals
 
 
 def generate_report(
@@ -372,8 +549,8 @@ def generate_report(
     settings: Settings,
     *,
     output_path: Path | None = None,
-    min_signal_users: int = 3,
-    min_dose_users: int = 3,
+    min_signal_users: int = DEFAULT_MIN_USERS,
+    min_dose_users: int = DEFAULT_MIN_USERS,
     first_hand_only: bool = False,
 ) -> Path:
     """Compute aggregated stats from DuckDB and save a plain-English Markdown report."""
@@ -512,6 +689,9 @@ def generate_report(
             min_signal_users=min_signal_users,
         )
 
+        # Extraction provenance (Stage-A rules vs Stage-B local LLM)
+        provenance = _get_extraction_provenance(conn, sub_clean)
+
         # Perceived benefits
         benefit_rows = conn.execute(
             f"""
@@ -590,14 +770,14 @@ def generate_report(
     )
     if consensus_list:
         lines.append(
-            "| Product | Unit | Users | Median | Most Common (Mode) | Middle 50% (IQR) | Range | Within ±25% | Spread (`IQR/Med`) | Verdict |"
+            "| Product | Unit | Users | Median | Most Common (Mode) | Middle 50% (IQR) | Range | Within ±25% | Spread (`IQR/Med`) | Verdict | Caveats |"
         )
-        lines.append("|---|---|---:|---:|---:|---|---|---:|---:|---|")
+        lines.append("|---|---|---:|---:|---:|---|---|---:|---:|---|---|")
         for c in consensus_list[:25]:
             lines.append(
                 f"| `{c.compound}` | `{c.unit}` | {c.unique_users} | **{_fmt_num(c.median)}** | {_fmt_num(c.mode)} | "
                 f"{_fmt_num(c.p25)}–{_fmt_num(c.p75)} | {_fmt_num(c.min_dose)}–{_fmt_num(c.max_dose)} | "
-                f"{c.pct_within_25:.0f}% | {c.rel_iqr:.2f} | {c.consensus_label} |"
+                f"{c.pct_within_25:.0f}% | {c.rel_iqr:.2f} | {c.consensus_label} | {_format_dose_flags(c)} |"
             )
     else:
         lines.append(f"_No products had at least {min_dose_users} distinct users reporting a normalised numeric dose._")
@@ -669,17 +849,21 @@ def generate_report(
             "",
             "## 9. Side-Effect Signals (User-Deduplicated Reporting Odds Ratio)",
             "",
-            f"*Showing `(product, side_effect)` pairs reported by at least **{min_signal_users}** distinct users (excluding negated mentions like \"no nausea\"). An **ROR > 2.0** indicates the symptom shows up disproportionately often alongside that product.*",
+            f"*Showing `(product, side_effect)` pairs reported by at least **{min_signal_users}** distinct users (excluding negated mentions like \"no nausea\"). "
+            "Uses a consistent **user-level 2×2 table** over all distinct non-deleted corpus users (`N`), with **Haldane–Anscombe (+0.5)** always applied, "
+            "**two-sided Fisher's exact p-values**, and **Benjamini–Hochberg FDR (`q`)** across all tested pairs. "
+            "Rows with `ci_low ≤ 1.0` are **not statistically significant** even when ROR > 2.0. "
+            "`Single-Agent Users` counts same-message `stack_size = 1` co-occurrences as a stack-confounding check.*",
             "",
         ]
     )
     if signals:
-        lines.append("| Product | Side Effect | Unique Users | Single-Agent Users | ROR | 95% CI |")
-        lines.append("|---|---|---:|---:|---:|---|")
+        lines.append("| Product | Side Effect | Unique Users | Single-Agent Users | ROR | 95% CI | Fisher p | FDR q | Flags |")
+        lines.append("|---|---|---:|---:|---:|---|---:|---:|---|")
         for sig in signals[:30]:
             lines.append(
                 f"| `{sig.compound}` | `{sig.symptom}` | {sig.users_both} | {sig.single_agent_users} | "
-                f"**{sig.ror:.2f}** | {sig.ci_low:.2f} – {sig.ci_high:.2f} |"
+                f"**{sig.ror:.2f}** | {sig.ci_low:.2f} – {sig.ci_high:.2f} | {sig.p_value:.4g} | {sig.fdr_q:.4g} | {_format_ror_flags(sig)} |"
             )
     else:
         lines.append(f"_No side-effect pairs met the minimum threshold of {min_signal_users} distinct users in this sample._")
@@ -693,6 +877,27 @@ def generate_report(
     else:
         lines.append("_No benefit phrases matched in this sample._")
 
+    dose_total = provenance["dose_rule"] + provenance["dose_llm"]
+    sym_total = provenance["symptom_rule"] + provenance["symptom_llm"]
+    lines.extend(
+        [
+            "",
+            "## 11. Extraction Provenance",
+            "",
+            "| Table | Stage-A Rule Rows | Stage-B LLM Rows | Total |",
+            "|---|---:|---:|---:|",
+            f"| `dose_events` | {provenance['dose_rule']:,} | {provenance['dose_llm']:,} | {dose_total:,} |",
+            f"| `symptom_mentions` | {provenance['symptom_rule']:,} | {provenance['symptom_llm']:,} | {sym_total:,} |",
+        ]
+    )
+    if provenance["dose_llm"] > 0 or provenance["symptom_llm"] > 0:
+        lines.append(
+            "\n*Note: This report aggregates a **mixed** table of Stage-A rule and Stage-B local LLM rows. "
+            "Stage-B LLM extraction is pre-filtered by Stage-A rule recall (`product_mentions` + dose/symptom hits by default).*"
+        )
+    else:
+        lines.append("\n*All derived rows in this report come from Stage-A rule/lexicon extraction.*")
+
     lines.append("")
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
@@ -703,8 +908,8 @@ def generate_comparison_report(
     settings: Settings,
     *,
     output_path: Path | None = None,
-    min_signal_users: int = 3,
-    min_dose_users: int = 3,
+    min_signal_users: int = DEFAULT_MIN_USERS,
+    min_dose_users: int = DEFAULT_MIN_USERS,
 ) -> Path:
     """Compare two or more subreddits side-by-side (focus, dosage consensus, and side-effect signals)."""
     subs = [s.strip().lower().removeprefix("r/") for s in subreddits]
@@ -718,6 +923,7 @@ def generate_comparison_report(
         cat_mix: dict[str, dict[str, int]] = {}
         dose_maps: dict[str, dict[str, DosageConsensus]] = {}
         top_signals: dict[str, list[RORSignal]] = {}
+        provenance_by_sub: dict[str, dict[str, int]] = {}
 
         for sub in subs:
             overviews[sub] = conn.execute(
@@ -768,6 +974,53 @@ def generate_comparison_report(
                 conn, sub, first_hand_only=False, min_signal_users=min_signal_users
             )
             top_signals[sub] = sigs[:10]
+            provenance_by_sub[sub] = _get_extraction_provenance(conn, sub)
+
+        # Cross-subreddit user overlap & cross-post deduplication stats (Issue #21)
+        placeholders = ",".join("?" for _ in subs)
+        dedup_posts, dedup_comments, dedup_users, dedup_min, dedup_max = conn.execute(
+            f"""
+            SELECT
+                count(DISTINCT CASE WHEN message_type = 'post' THEN author_hash || '|' || lower(trim(text)) END),
+                count(DISTINCT CASE WHEN message_type = 'comment' THEN author_hash || '|' || lower(trim(text)) END),
+                count(DISTINCT author_hash) FILTER (WHERE author_hash != 'DELETED'),
+                min(created_utc),
+                max(created_utc)
+            FROM messages_with_context
+            WHERE subreddit IN ({placeholders})
+            """,
+            subs,
+        ).fetchone()
+        shared_users = int(
+            conn.execute(
+                f"""
+                SELECT count(*) FROM (
+                    SELECT author_hash
+                    FROM messages_with_context
+                    WHERE subreddit IN ({placeholders}) AND author_hash != 'DELETED'
+                    GROUP BY author_hash
+                    HAVING count(DISTINCT subreddit) >= 2
+                )
+                """,
+                subs,
+            ).fetchone()[0]
+        )
+        cross_posted_posts = int(
+            conn.execute(
+                f"""
+                SELECT count(*) FROM (
+                    SELECT author_hash, lower(trim(title)) AS norm_title
+                    FROM posts
+                    WHERE subreddit IN ({placeholders})
+                      AND author_hash != 'DELETED'
+                      AND trim(title) != ''
+                    GROUP BY author_hash, norm_title
+                    HAVING count(DISTINCT subreddit) >= 2
+                )
+                """,
+                subs,
+            ).fetchone()[0]
+        )
     finally:
         conn.close()
 
@@ -784,6 +1037,19 @@ def generate_comparison_report(
     for sub in subs:
         p, c, u, mn, mx = overviews[sub]
         lines.append(f"| `r/{sub}` | {_fmt_ts(mn)} → {_fmt_ts(mx)} | {p:,} | {c:,} | {u:,} |")
+    if len(subs) >= 2:
+        lines.append(
+            f"| **Combined (deduplicated)** | {_fmt_ts(dedup_min)} → {_fmt_ts(dedup_max)} | "
+            f"{int(dedup_posts):,} | {int(dedup_comments):,} | {int(dedup_users):,} |"
+        )
+        lines.extend(
+            [
+                "",
+                f"*Cross-subreddit overlap note: **{shared_users:,}** distinct user(s) appear in ≥2 subreddits and "
+                f"**{cross_posted_posts:,}** post(s) share the same author and normalised title across ≥2 subreddits. "
+                "Per-subreddit columns count each community independently; the Combined row deduplicates cross-posted content and overlapping users.*",
+            ]
+        )
 
     lines.extend(["", "## 2. Community Focus by Category (Unique Users)", ""])
     all_cats = sorted(
@@ -826,8 +1092,9 @@ def generate_comparison_report(
             for s in subs:
                 dc = dose_maps[s].get(comp)
                 if dc:
+                    small_note = f", small n" if dc.unique_users < SMALL_N_THRESHOLD else ""
                     cells.append(
-                        f"**{_fmt_num(dc.median)} {dc.unit}** ({_fmt_num(dc.p25)}–{_fmt_num(dc.p75)}, n={dc.unique_users}, {dc.consensus_label})"
+                        f"**{_fmt_num(dc.median)} {dc.unit}** ({_fmt_num(dc.p25)}–{_fmt_num(dc.p75)}, n={dc.unique_users}{small_note}, {dc.consensus_label})"
                     )
                 else:
                     cells.append("—")
@@ -837,14 +1104,20 @@ def generate_comparison_report(
 
     lines.extend(["", "## 5. Strongest Side-Effect Signals per Subreddit (Top ROR)", ""])
     for s in subs:
-        lines.append(f"### `r/{s}`")
+        prov = provenance_by_sub[s]
+        prov_tag = (
+            f"rule={prov['symptom_rule']:,}, llm={prov['symptom_llm']:,} symptom rows"
+            if prov["symptom_llm"] > 0
+            else "Stage-A rules only"
+        )
+        lines.append(f"### `r/{s}` *({prov_tag})*")
         if top_signals[s]:
-            lines.append("| Product | Side Effect | Unique Users | Single-Agent | ROR | 95% CI |")
-            lines.append("|---|---|---:|---:|---:|---|")
+            lines.append("| Product | Side Effect | Unique Users | Single-Agent | ROR | 95% CI | FDR q | Flags |")
+            lines.append("|---|---|---:|---:|---:|---|---:|---|")
             for sig in top_signals[s]:
                 lines.append(
                     f"| `{sig.compound}` | `{sig.symptom}` | {sig.users_both} | {sig.single_agent_users} | "
-                    f"**{sig.ror:.2f}** | {sig.ci_low:.2f} – {sig.ci_high:.2f} |"
+                    f"**{sig.ror:.2f}** | {sig.ci_low:.2f} – {sig.ci_high:.2f} | {sig.fdr_q:.4g} | {_format_ror_flags(sig)} |"
                 )
         else:
             lines.append("_No signals above minimum threshold._")

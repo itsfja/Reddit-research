@@ -13,7 +13,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .analyze import _compute_dosage_tables, _compute_ror_signals, _fmt_ts
+from .analyze import (
+    DEFAULT_MIN_USERS,
+    SMALL_N_THRESHOLD,
+    _compute_dosage_tables,
+    _compute_ror_signals,
+    _fmt_ts,
+    _get_extraction_provenance,
+)
 from .config import Settings
 from .store import connect_db
 
@@ -22,8 +29,8 @@ def collect_dashboard_payload(
     subreddits: list[str],
     settings: Settings,
     *,
-    min_signal_users: int = 3,
-    min_dose_users: int = 3,
+    min_signal_users: int = DEFAULT_MIN_USERS,
+    min_dose_users: int = DEFAULT_MIN_USERS,
     max_stack_size: int = 4,
 ) -> dict[str, Any]:
     """Build a JSON-serialisable dictionary of anonymised aggregates for the HTML explorer."""
@@ -159,6 +166,7 @@ def collect_dashboard_payload(
                     "pct_within_25": round(c.pct_within_25, 1),
                     "rel_iqr": round(c.rel_iqr, 2),
                     "verdict": c.consensus_label,
+                    "small_n": c.unique_users < SMALL_N_THRESHOLD,
                 }
                 for c in consensus_list
             ]
@@ -201,6 +209,13 @@ def collect_dashboard_payload(
                     "ror": round(s.ror, 2),
                     "ci_low": round(s.ci_low, 2),
                     "ci_high": round(s.ci_high, 2),
+                    "p_value": round(s.p_value, 4),
+                    "fdr_q": round(s.fdr_q, 4),
+                    "significant_ci": s.significant_ci,
+                    "significant_fdr": s.significant_fdr,
+                    "small_n": s.users_both < SMALL_N_THRESHOLD,
+                    "small_cell": s.small_cell,
+                    "wide_ci": s.wide_ci,
                 }
                 for s in signals_raw[:60]
             ]
@@ -229,6 +244,7 @@ def collect_dashboard_payload(
             total_doses = conn.execute(
                 "SELECT count(*) FROM dose_events WHERE subreddit = ?", [sub]
             ).fetchone()[0]
+            provenance = _get_extraction_provenance(conn, sub)
 
             data_by_sub[sub] = {
                 "overview": {
@@ -241,6 +257,7 @@ def collect_dashboard_payload(
                     "dose_events": int(total_doses),
                     "date_range": f"{_fmt_ts(min_ts)} → {_fmt_ts(max_ts)}",
                 },
+                "provenance": provenance,
                 "categories": categories,
                 "products": products,
                 "consensus": consensus,
@@ -370,10 +387,24 @@ function verdictBadge(v) {
   if (v.includes("Banded") || v.includes("Fluctuating")) return `<span class="badge b-amber">${esc(v)}</span>`;
   return `<span class="badge b-red">${esc(v)}</span>`;
 }
+function signalFlags(s) {
+  const tags = [];
+  if (!s.significant_ci) tags.push('<span class="badge" style="background:var(--card-alt);color:var(--muted)">not sig. (CI≤1)</span>');
+  else if (s.significant_fdr) tags.push('<span class="badge b-red">FDR sig.</span>');
+  else tags.push('<span class="badge b-amber">CI&gt;1 (FDR n.s.)</span>');
+  if (s.small_n) tags.push('<span class="badge b-amber">small n</span>');
+  else if (s.small_cell) tags.push('<span class="badge b-amber">small cell</span>');
+  if (s.wide_ci) tags.push('<span class="badge b-amber">wide CI</span>');
+  return tags.join(" ");
+}
 function renderHeader() {
   const cur = PAYLOAD.data[activeSub];
+  const prov = cur.provenance || {dose_rule: 0, dose_llm: 0, symptom_rule: 0, symptom_llm: 0};
+  const provLabel = (prov.dose_llm > 0 || prov.symptom_llm > 0)
+    ? `Mixed rule/LLM (symptom: ${prov.symptom_rule} rule, ${prov.symptom_llm} LLM)`
+    : `Stage-A rules only`;
   document.getElementById("metaLine").textContent =
-    `Generated ${PAYLOAD.generated_utc} · Window: ${cur.overview.date_range} · External Cost: ${PAYLOAD.external_cost} · 100% Anonymised Aggregates`;
+    `Generated ${PAYLOAD.generated_utc} · Window: ${cur.overview.date_range} · Source: ${provLabel} · External Cost: ${PAYLOAD.external_cost} · 100% Anonymised Aggregates`;
   const sw = document.getElementById("subSwitcher");
   sw.innerHTML = PAYLOAD.subreddits.map(s =>
     `<button class="btn ${s === activeSub ? 'active' : ''}" onclick="setSub('${esc(s)}')">r/${esc(s)}</button>`
@@ -437,7 +468,7 @@ function renderProductDetail() {
           ${cons ? `
             <div>Median: <strong>${cons.median} ${esc(cons.unit)}</strong> · Mode: <strong>${cons.mode}</strong> · IQR: ${cons.p25}–${cons.p75} (Range ${cons.min}–${cons.max})</div>
             <div style="margin-top:6px">${verdictBadge(cons.verdict)} <span class="note">Spread=${cons.rel_iqr} · ${cons.pct_within_25}% within ±25% (n=${cons.users})</span></div>
-          ` : `<div class="note">Fewer than 3 unique users reported a normalised numeric dose.</div>`}
+          ` : `<div class="note">Below minimum unique-user threshold for a normalised numeric dose.</div>`}
           ${convHtml}
           <div style="margin-top:10px">
             <strong>Routes:</strong> ${reg && reg.routes.length ? reg.routes.map(r => `<span class="badge b-purple">${esc(r.name)} (${r.users})</span>`).join(" ") : '<span class="note">—</span>'}
@@ -533,7 +564,7 @@ function renderMain() {
                 return `<tr class="clickable" onclick="selectCompound('${esc(c.compound)}')">
                   <td><code><strong>${esc(c.compound)}</strong></code></td>
                   <td><code>${esc(c.unit)}</code></td>
-                  <td class="num">${c.users}</td>
+                  <td class="num">${c.users}${c.small_n ? ' <span class="badge b-amber" title="Small sample (n < 10)">small n</span>' : ''}</td>
                   <td class="num"><strong>${c.median}</strong></td>
                   <td class="num">${c.mode}</td>
                   <td>
@@ -588,20 +619,22 @@ function renderMain() {
         </div>
         <div class="scroll-x">
           <table>
-            <thead><tr><th>Product</th><th>Side Effect</th><th class="num">Unique Users</th><th class="num">Single-Agent</th><th class="num">ROR</th><th>95% CI</th></tr></thead>
+            <thead><tr><th>Product</th><th>Side Effect</th><th class="num">Unique Users</th><th class="num">Single-Agent</th><th class="num">ROR</th><th>95% CI</th><th class="num">FDR q</th><th>Flags</th></tr></thead>
             <tbody>
               ${filtered.map(s => `<tr class="clickable" onclick="selectCompound('${esc(s.compound)}')">
                 <td><code><strong>${esc(s.compound)}</strong></code></td>
                 <td><code>${esc(s.symptom)}</code></td>
                 <td class="num">${s.users}</td>
                 <td class="num">${s.single_agent}</td>
-                <td class="num"><strong style="color:${s.ror >= 2 ? 'var(--red)' : 'var(--text)'}">${s.ror}</strong></td>
+                <td class="num"><strong style="color:${s.significant_fdr ? 'var(--red)' : (s.significant_ci ? 'var(--amber)' : 'var(--muted)')}">${s.ror}</strong></td>
                 <td>${s.ci_low} – ${s.ci_high}</td>
+                <td class="num">${s.fdr_q}</td>
+                <td>${signalFlags(s)}</td>
               </tr>`).join("")}
             </tbody>
           </table>
         </div>
-        <div class="note">Note: Even with mega-lists capped (stack ≤ 4) and indication phrases filtered, rule-based pairs with 0 single-agent users can still reflect multi-sentence confounding by indication. Run Local Qwen Stage B for causal separation.</div>
+        <div class="note">Consistent user-level 2×2 table over all non-deleted corpus users with Haldane–Anscombe (+0.5), two-sided Fisher's exact p-values, and Benjamini–Hochberg FDR correction across all tested pairs. Rows with CI lower bound ≤ 1.0 are flagged as not significant. Run Local Qwen Stage B for causal separation of confounding by indication.</div>
       </div>
     `;
   } else if (activeTab === "stacks") {
@@ -683,7 +716,7 @@ function renderMain() {
                 <td><code><strong>${esc(comp)}</strong></code></td>
                 ${subs.map(s => {
                   const c = PAYLOAD.data[s].consensus.find(x => x.compound === comp);
-                  return `<td>${c ? `<strong>${c.median} ${esc(c.unit)}</strong> (IQR ${c.p25}–${c.p75}, n=${c.users}) ${verdictBadge(c.verdict)}` : "—"}</td>`;
+                  return `<td>${c ? `<strong>${c.median} ${esc(c.unit)}</strong> (IQR ${c.p25}–${c.p75}, n=${c.users}${c.small_n ? ', small n' : ''}) ${verdictBadge(c.verdict)}` : "—"}</td>`;
                 }).join("")}
               </tr>`).join("")}
             </tbody>
@@ -722,8 +755,8 @@ def generate_dashboard_html(
     settings: Settings,
     *,
     output_path: Path | None = None,
-    min_signal_users: int = 3,
-    min_dose_users: int = 3,
+    min_signal_users: int = DEFAULT_MIN_USERS,
+    min_dose_users: int = DEFAULT_MIN_USERS,
     max_stack_size: int = 4,
 ) -> Path:
     """Render a standalone, offline-capable interactive HTML dashboard from DuckDB aggregates."""

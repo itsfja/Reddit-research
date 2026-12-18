@@ -353,6 +353,12 @@ def get_candidate_messages(
 ) -> tuple[int, int, list[tuple[str, str, str]]]:
     """Select Stage-A pre-filtered messages not yet processed by `model_name`.
 
+    Note on selection bias (Issue #21): Stage-B LLM extraction only inspects
+    messages already matched by Stage-A rules (`product_mentions`, and by
+    default those with a Stage-A symptom or dose hit). Downstream recall is
+    therefore conditional on Stage-A rule recall; pass
+    `symptoms_or_doses_only=False` to widen coverage to all product messages.
+
     Returns (total_candidates, already_cached, pending_rows[(message_id, text, context_text)]).
     """
     sub_clean = subreddit.strip().lower().removeprefix("r/")
@@ -506,6 +512,11 @@ def apply_llm_extractions_to_tables(
 
     Only maps true `side_effects` (NEVER `indications`), eliminating multi-sentence
     confounding-by-indication while keeping the exact same downstream analytics & dashboard.
+
+    Note on provenance (Issue #21): Because processed messages replace rule rows
+    in-place, downstream tables can blend Stage-A rule rows and Stage-B LLM rows
+    (`attribution` / `matched_alias` prefixed with ``llm:``). Reports and the
+    dashboard surface this extraction-source split explicitly.
     """
     sub_clean = subreddit.strip().lower().removeprefix("r/")
     resolved_model = resolve_model_name(model_name)

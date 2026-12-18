@@ -62,16 +62,17 @@ Alongside dosage consensus, our reports and dashboard calculate a **Reporting Od
 
 Keep these four methodological caveats firmly in mind when reading any ROR table:
 
-1. **Product-mentioning population restriction (comparator group):**
-   Currently, the background denominator consists of distinct users who mentioned *at least one tracked biohacking product* in the subreddit—not a random sample of healthy non-users or non-product threads. An `ROR > 2.0` therefore means *"people discussing Product X mention Symptom Y more than twice as often as people discussing other biohacking compounds in the same subreddit"*, not *"Product X doubles your medical risk of Symptom Y"*.
-2. **Message-level co-occurrence vs. user-level exposure:**
-   To avoid false links from massive stack lists, the pipeline pairs a product and symptom when they appear in the **same message** (capped at `stack_size ≤ 4` compounds per message) and deduplicates by anonymised user (`cell a`), while measuring overall compound exposure across **any message** by that user (`cell b`). That is a practical pharmacovigilance heuristic for noisy Reddit threads, but it mixes message-level co-occurrence with user-level exposure—so ROR numbers should be compared *relatively* across compounds rather than treated as exact clinical odds ratios.
+1. **Full-corpus user-level 2×2 table:**
+   The ROR universe `N` covers all distinct non-deleted authors in the subreddit (including non-product messages, since `extract_rules.py` records `symptom_mentions` across the full corpus). Both exposure (`U_x`, capped at `stack_size ≤ 4` compounds per message) and symptom (`U_y`, non-negated side effects) are defined consistently at the **user level**: `a = |U_x ∩ U_y|`, `b = |U_x \ U_y|`, `c = |U_y \ U_x|`, `d = N - (a + b + c)`. Because this pairs at the user level, a user who mentions Product X and Symptom Y in separate threads is still counted in `a`; check the `Single-Agent` column (same-message `stack_size = 1` co-occurrence) to gauge stack confounding.
+2. **Standardised continuity correction & exact test:**
+   `compute_ror()` **always** applies the Haldane–Anscombe `+0.5` continuity correction to all four cells for consistency across zero-cell and non-zero-cell tables, and computes **two-sided Fisher's exact p-values** alongside the log-normal 95% confidence interval (which is wider and less reliable when any cell is `< 5`).
 3. **Multiple comparisons & 95% confidence interval (`CI`) interpretation:**
-   Scanning dozens or hundreds of `(product, symptom)` pairs at once means some pairs will cross `ROR > 2.0` purely by chance (the **multiplicity problem**). Always read the **95% CI** alongside the point estimate:
-   - If the lower bound **`ci_low ≤ 1.0`**, the signal is **not statistically distinguishable from noise** even if the headline ROR looks large.
-   - Until formal multiple-comparison correction (e.g., Benjamini–Hochberg FDR) is enabled, treat high-ROR pairs as **hypothesis-generating leads** to verify by reading source context or checking Stage-B local Qwen extractions—never as standalone proof.
+   Scanning dozens or hundreds of `(product, symptom)` pairs at once inflates false positives (the **multiplicity problem**). The pipeline now applies **Benjamini–Hochberg FDR (`q`)** across **all** tested pairs before truncating tables, and explicitly flags rows:
+   - If the lower bound **`ci_low ≤ 1.0`**, the row is flagged `not sig. (CI≤1)` even if the headline ROR > 2.0.
+   - Rows passing both `ci_low > 1.0` and `q < 0.05` are flagged `FDR sig. (q<0.05)`.
 4. **Small-`n` instability, reporting bias & confounding by indication:**
-   - **Small `n`:** With `n = 3–5` users (the default exploratory floor), a single Reddit comment can swing an ROR dramatically and produce huge confidence intervals (e.g., `0.8–45.0`). Put much more weight on signals backed by **10+ distinct users** with a tight CI well above `1.0`.
+   - **Small `n`:** The default CLI threshold is `--min-users 5` / `--min-dose-users 5`, and rows with `n < 10` (or `min(a,b,c,d) < 5` / wide CI ratio `> 10×`) are explicitly flagged in reports and the dashboard. Put much more weight on signals backed by **10+ distinct users** with a tight CI well above `1.0`.
    - **Notoriety / self-selection bias:** Redditors post when something notable or unpleasant happens and rarely write *"Took magnesium today, nothing happened."* Conversely, viral topics (like Retatrutide skin sensitivity / allodynia) prompt users to chime in more frequently.
    - **Confounding by indication:** People take compounds *for* pre-existing conditions (e.g., Selank *for* anxiety, GHK-Cu *for* hair loss). While our Stage-A negation/indication rules and Stage-B local Qwen extractor filter most of these out, residual confounding is always possible in raw text.
+   - **Mixed rule/LLM provenance:** When Stage-B local Qwen extractions are applied, reports and the dashboard surface the exact split between Stage-A rule rows and Stage-B LLM rows (and note Stage-B's pre-filter selection bias).
 
