@@ -95,6 +95,8 @@ $$\text{ROR} = \frac{a \times d}{b \times c}$$
 
 *(We also apply a tiny "+0.5" mathematical safeguard called the Haldane–Anscombe correction if any cell is zero, and we always show the raw unique-user count next to the ROR so tiny 1-person flukes don't fool you.)*
 
+**One more step:** people who post a lot mention more products *and* more symptoms, which makes everything look linked to everything. So we only compare people who post about as often as each other, then combine the results. The reports show this fairer number as **ROR**, and the simple version above as **Raw ROR**.
+
 ---
 
 ## 6. Five Traps That Ruin Reddit Health Analysis (And How We Guard Against Them)

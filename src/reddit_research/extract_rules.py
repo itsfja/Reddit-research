@@ -193,8 +193,27 @@ def _compile_alias(alias: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![a-z0-9]){escaped}(?![a-z0-9])", re.IGNORECASE)
 
 
-def load_product_catalog(path: Path) -> tuple[list[ProductPattern], dict[str, ProductMeta]]:
-    """Load product & chemical-form regexes plus canonical dose metadata."""
+def _compile_whole_phrase(alias: str) -> re.Pattern[str]:
+    """Compile a regex that matches only when the alias is the entire text."""
+    return re.compile(rf"\A\s*{re.escape(alias.strip())}\s*\Z", re.IGNORECASE)
+
+
+def _entry_aliases(entry: dict[str, Any], for_llm: bool) -> list[tuple[str, re.Pattern[str]]]:
+    """Compile an entry's `aliases`, plus its whole-phrase `llm_aliases` when matching LLM answers."""
+    compiled = [(str(a), _compile_alias(str(a))) for a in entry.get("aliases") or []]
+    if for_llm:
+        compiled += [(str(a), _compile_whole_phrase(str(a))) for a in entry.get("llm_aliases") or []]
+    return compiled
+
+
+def load_product_catalog(
+    path: Path, *, for_llm: bool = False
+) -> tuple[list[ProductPattern], dict[str, ProductMeta]]:
+    """Load product & chemical-form regexes plus canonical dose metadata.
+
+    Pass `for_llm=True` only when matching the local LLM's answers: it adds the `llm_aliases`,
+    which are too ambiguous to search for in raw posts.
+    """
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     patterns: list[ProductPattern] = []
     meta_map: dict[str, ProductMeta] = {}
@@ -228,14 +247,14 @@ def load_product_catalog(path: Path) -> tuple[list[ProductPattern], dict[str, Pr
                         regex=_compile_alias(str(alias)),
                     )
                 )
-        for alias in entry.get("aliases", []):
+        for alias, regex in _entry_aliases(entry, for_llm):
             patterns.append(
                 ProductPattern(
                     compound=compound,
                     category=category,
                     product_form=None,
-                    alias=str(alias),
-                    regex=_compile_alias(str(alias)),
+                    alias=alias,
+                    regex=regex,
                 )
             )
     patterns.sort(key=lambda p: (p.product_form is None, -len(p.alias)))
@@ -248,20 +267,20 @@ def load_product_patterns(path: Path) -> list[ProductPattern]:
     return patterns
 
 
-def load_symptom_patterns(path: Path) -> list[SymptomPattern]:
-    """Load canonical side-effect and benefit regexes."""
+def load_symptom_patterns(path: Path, *, for_llm: bool = False) -> list[SymptomPattern]:
+    """Load canonical side-effect and benefit regexes (see `load_product_catalog` for `for_llm`)."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     patterns: list[SymptomPattern] = []
     for entry in raw.get("symptoms", []):
         symptom = str(entry["symptom"]).strip().lower()
         polarity = str(entry.get("polarity", "side_effect")).strip().lower()
-        for alias in entry.get("aliases", []):
+        for alias, regex in _entry_aliases(entry, for_llm):
             patterns.append(
                 SymptomPattern(
                     symptom=symptom,
                     polarity=polarity,
-                    alias=str(alias),
-                    regex=_compile_alias(str(alias)),
+                    alias=alias,
+                    regex=regex,
                 )
             )
     patterns.sort(key=lambda p: -len(p.alias))

@@ -27,7 +27,7 @@ flowchart TD
 | `src/reddit_research/fetch.py` | Downloads posts and comments from Arctic Shift in time windows, respects rate limits & backoff on `429`/`422`, strips raw usernames into `author_hash`, and saves resumable `.jsonl` files. | £0 |
 | `src/reddit_research/store.py` | Loads `.jsonl` files into DuckDB (`posts` and `comments` tables), removes bots & `[deleted]`/`[removed]` items, deduplicates by Reddit ID, and builds a `messages_with_context` SQL view that attaches each comment's post title and parent text. | £0 |
 | `src/reddit_research/extract_rules.py` | Reads `config/products.yaml` and `config/symptoms.yaml`, scans every message + context, detects product aliases (mapping to `compound` + `form`), extracts dosages (`200 mg`), timing (`before bed`), `experience_type` (`first_hand` / `question` / `other`), negations (`no side effects`, `didn't cause`), and symptom mentions. Writes results into DuckDB. | £0 |
-| `src/reddit_research/analyze.py` | Runs SQL aggregations in DuckDB: top products, chemical form breakdowns, common stacks (co-occurrence pairs), typical dosage patterns, and user-deduplicated Reporting Odds Ratios (ROR) for `(product, symptom)` pairs. Outputs a clean Markdown report. | £0 |
+| `src/reddit_research/analyze.py` | Runs SQL aggregations in DuckDB: top products, chemical form breakdowns, common stacks (co-occurrence pairs), typical dosage patterns, and user-deduplicated Reporting Odds Ratios (ROR) for `(product, symptom)` pairs, comparing users with similar message counts. Outputs a clean Markdown report. | £0 |
 | `src/reddit_research/cli.py` | Friendly command-line wrapper (`fetch`, `load`, `extract`, `analyze`, `run-pilot`). | £0 |
 
 ---
@@ -89,6 +89,7 @@ All local data is stored in a single file: `data/db/reddit_research.duckdb` (git
 | `negated` | `BOOLEAN` | `true` if text said *"no insomnia"* / *"didn't cause anxiety"* |
 | `matched_alias` | `VARCHAR` | Exact phrase matched |
 | `experience_type` | `VARCHAR` | `first_hand`, `question`, or `general` |
+| `compound` | `VARCHAR` | Product the local LLM linked this symptom to. Empty for rule-extracted rows, which are not linked to a product |
 
 ---
 

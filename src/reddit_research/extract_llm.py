@@ -614,6 +614,12 @@ def apply_llm_extractions_to_tables(
 
     Only maps true `side_effects` (NEVER `indications`), eliminating multi-sentence
     confounding-by-indication while keeping the exact same downstream analytics & dashboard.
+    Each symptom/benefit row keeps the `compound` it was attributed to, so other products in
+    the same stack are not blamed for it.
+
+    Products the LLM named that the rules missed are added to `product_mentions`
+    (`match_source = 'llm'`), otherwise their users' side effects would be counted against
+    people who do not use the product.
 
     Note on provenance (Issue #21): Because processed messages replace rule rows
     in-place, downstream tables can blend Stage-A rule rows and Stage-B LLM rows
@@ -622,12 +628,13 @@ def apply_llm_extractions_to_tables(
     """
     sub_clean = subreddit.strip().lower().removeprefix("r/")
     resolved_model = resolve_model_name(model_name)
-    product_patterns, meta_map = load_product_catalog(settings.config_dir / "products.yaml")
-    symptom_patterns = load_symptom_patterns(settings.config_dir / "symptoms.yaml")
+    product_patterns, meta_map = load_product_catalog(settings.config_dir / "products.yaml", for_llm=True)
+    symptom_patterns = load_symptom_patterns(settings.config_dir / "symptoms.yaml", for_llm=True)
 
     conn = connect_db(settings)
     dose_rows: list[tuple[Any, ...]] = []
     sym_rows: list[tuple[Any, ...]] = []
+    llm_products: dict[tuple[str, str], tuple[Any, ...]] = {}
     try:
         rows = conn.execute(
             """
@@ -647,8 +654,28 @@ def apply_llm_extractions_to_tables(
                 matched_prods, _ = match_products_with_spans(mention.product_raw, product_patterns)
                 if not matched_prods:
                     continue
-                compound = matched_prods[0][0]
+                compound, category, product_form, product_alias = matched_prods[0]
                 meta = meta_map.get(compound)
+                llm_products.setdefault(
+                    (msg_id, compound),
+                    (
+                        msg_id,
+                        msg_type,
+                        sub_clean,
+                        author_hash,
+                        created_utc,
+                        compound,
+                        category,
+                        product_form,
+                        f"llm:{product_alias}",
+                        "llm",
+                        mention.experience_type,
+                        "[]",
+                        "[]",
+                        "[]",
+                        0,  # stack_size is set below, once every product of the message is known
+                    ),
+                )
 
                 # Normalise and validate dose
                 if mention.dose_value is not None and mention.dose_value > 0 and mention.dose_unit:
@@ -695,6 +722,7 @@ def apply_llm_extractions_to_tables(
                                     False,
                                     f"llm:{alias}",
                                     mention.experience_type,
+                                    compound,
                                 )
                             )
 
@@ -714,6 +742,7 @@ def apply_llm_extractions_to_tables(
                                     False,
                                     f"llm:{alias}",
                                     mention.experience_type,
+                                    compound,
                                 )
                             )
 
@@ -726,6 +755,48 @@ def apply_llm_extractions_to_tables(
             conn.execute(
                 f"DELETE FROM symptom_mentions WHERE subreddit = ? AND message_id IN ({placeholders})",
                 [sub_clean, *processed_ids],
+            )
+            conn.execute(
+                f"""
+                DELETE FROM product_mentions
+                WHERE subreddit = ? AND match_source = 'llm' AND message_id IN ({placeholders})
+                """,
+                [sub_clean, *processed_ids],
+            )
+            already_found = set(
+                conn.execute(
+                    f"""
+                    SELECT message_id, compound FROM product_mentions
+                    WHERE subreddit = ? AND message_id IN ({placeholders})
+                    """,
+                    [sub_clean, *processed_ids],
+                ).fetchall()
+            )
+            product_rows = [row for key, row in llm_products.items() if key not in already_found]
+            if product_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO product_mentions (
+                        message_id, message_type, subreddit, author_hash, created_utc,
+                        compound, category, product_form, matched_alias, match_source,
+                        experience_type, doses_json, timings_json, routes_json, stack_size
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    product_rows,
+                )
+            conn.execute(
+                f"""
+                UPDATE product_mentions SET stack_size = counts.n
+                FROM (
+                    SELECT message_id, count(*) AS n FROM product_mentions
+                    WHERE subreddit = ? GROUP BY message_id
+                ) counts
+                WHERE product_mentions.message_id = counts.message_id
+                  AND product_mentions.subreddit = ?
+                  AND product_mentions.stack_size != counts.n
+                  AND product_mentions.message_id IN ({placeholders})
+                """,
+                [sub_clean, sub_clean, *processed_ids],
             )
 
         if dose_rows:
@@ -744,8 +815,8 @@ def apply_llm_extractions_to_tables(
                 """
                 INSERT INTO symptom_mentions (
                     message_id, message_type, subreddit, author_hash, created_utc,
-                    symptom, polarity, negated, matched_alias, experience_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    symptom, polarity, negated, matched_alias, experience_type, compound
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 sym_rows,
             )

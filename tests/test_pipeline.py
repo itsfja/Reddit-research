@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from reddit_research.analyze import (
     TimeSliceStats,
     compute_convergence_trend,
@@ -999,3 +1001,238 @@ def test_extract_llm_workers_run_in_parallel_after_first_message(tmp_path: Path,
     with pytest.raises(KeyboardInterrupt):
         llm_mod.run_local_llm_extraction("biohacking", settings, workers=4, dot_every=5)
     assert len(started) < 100
+
+
+def _stack_test_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "stack_test.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+    )
+
+
+def test_llm_side_effects_count_only_for_the_product_blamed(tmp_path: Path) -> None:
+    from reddit_research.analyze import _compute_ror_signals
+    from reddit_research.dashboard import collect_dashboard_payload
+    from reddit_research.extract_llm import LLMExtractionPayload, LLMMention, apply_llm_extractions_to_tables
+    from reddit_research.store import connect_db
+
+    settings = _stack_test_settings(tmp_path)
+    sub_dir = settings.raw_dir / "biohacking"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    titles = {
+        "u1": "Magnesium and retatrutide: the reta gave me nausea, magnesium gave me better sleep",
+        "u2": "Retatrutide gave me nausea",
+        "u3": "Magnesium daily",
+        "u4": "Nausea all week",
+        "u5": "Magnesium gave me nausea",
+    }
+    posts = [
+        {"id": f"p_{u}", "subreddit": "biohacking", "author_hash": u, "created_utc": 1760000000 + i, "title": t, "selftext": "", "score": 1, "num_comments": 0}
+        for i, (u, t) in enumerate(titles.items())
+    ]
+    (sub_dir / "posts.jsonl").write_text("\n".join(json.dumps(x) for x in posts) + "\n", encoding="utf-8")
+    load_jsonl_into_db("biohacking", settings)
+    run_extraction("biohacking", settings)
+
+    def cells() -> dict[str, tuple[int, int, int, int, int]]:
+        conn = connect_db(settings)
+        try:
+            _, signals = _compute_ror_signals(conn, "biohacking", first_hand_only=False, min_signal_users=1)
+        finally:
+            conn.close()
+        return {
+            s.compound: (s.users_both, s.users_product_only, s.users_symptom_only, s.users_neither, s.single_agent_users)
+            for s in signals
+            if s.symptom == "nausea_vomiting"
+        }
+
+    # Rules alone cannot tell which product u1 blames, so both are counted
+    assert cells() == {"retatrutide": (2, 0, 2, 1, 1), "magnesium": (2, 1, 2, 0, 1)}
+
+    # Only u1's message goes through the LLM, which blames retatrutide
+    payload = LLMExtractionPayload(
+        mentions=[
+            LLMMention(product_raw="retatrutide", experience_type="first_hand", side_effects=["nausea"]),
+            LLMMention(product_raw="magnesium", experience_type="first_hand", benefits=["better sleep"]),
+        ]
+    )
+    conn = connect_db(settings)
+    conn.execute(
+        "INSERT INTO llm_extractions VALUES (?, ?, ?, ?, ?)",
+        ["p_u1", "biohacking", "qwen2.5:14b", payload.model_dump_json(), 1760000100],
+    )
+    conn.close()
+    apply_llm_extractions_to_tables("biohacking", settings, model_name="qwen2.5:14b")
+
+    # u1 moves to magnesium's "product only" cell exactly once; every table still sums to the 5 users
+    after = cells()
+    assert after == {"retatrutide": (2, 0, 2, 1, 1), "magnesium": (1, 2, 2, 0, 1)}
+    assert all(sum(c[:4]) == 5 for c in after.values())
+
+    benefits = collect_dashboard_payload(["biohacking"], settings, min_signal_users=1, min_dose_users=1)["data"]["biohacking"]["benefits"]
+    assert [b["compound"] for b in benefits if b["benefit"] == "better_sleep"] == ["magnesium"]
+    report = generate_report("biohacking", settings, min_signal_users=1, min_dose_users=1).read_text(encoding="utf-8")
+    assert "| `magnesium` | `better_sleep` | 1 |" in report
+    assert "| `retatrutide` | `better_sleep` |" not in report
+
+
+def test_existing_database_gains_symptom_compound_column_without_losing_rows(tmp_path: Path) -> None:
+    from reddit_research.store import connect_db
+
+    settings = _stack_test_settings(tmp_path)
+    conn = connect_db(settings)
+    conn.execute("ALTER TABLE symptom_mentions DROP COLUMN compound")
+    conn.execute(
+        "INSERT INTO symptom_mentions VALUES ('m1', 'post', 'biohacking', 'u1', 1760000000, 'nausea', 'side_effect', FALSE, 'nausea', 'general')"
+    )
+    conn.close()
+
+    for _ in range(2):  # opening again must be harmless
+        conn = connect_db(settings)
+        rows = conn.execute("SELECT message_id, symptom, compound FROM symptom_mentions").fetchall()
+        conn.close()
+        assert rows == [("m1", "nausea", None)]
+
+
+def test_stratified_statistics_match_single_table_and_remove_shared_activity() -> None:
+    from reddit_research.analyze import (
+        activity_band,
+        compute_stratified_ror,
+        fisher_exact_two_sided,
+        stratified_exact_two_sided,
+    )
+
+    assert [activity_band(n) for n in (1, 2, 3, 4, 7, 8, 100)] == [1, 2, 2, 3, 3, 4, 7]
+
+    # One table must reproduce the ordinary ROR and Fisher's exact test
+    for table in [(20, 30, 10, 200), (5, 0, 10, 100), (3, 1, 1, 3), (0, 10, 10, 0), (2, 40, 60, 900)]:
+        assert compute_stratified_ror([table]) == pytest.approx(compute_ror(*table))
+        assert stratified_exact_two_sided([table]) == pytest.approx(fisher_exact_two_sided(*table))
+
+    # Two (1,1,1,1) tables: the total of `a` is 0..4 with weights 1,8,18,8,1 out of 36
+    assert stratified_exact_two_sided([(1, 1, 1, 1), (2, 0, 0, 2)]) == pytest.approx(18 / 36)
+
+    # Quiet users 1% / 1%, busy users 50% / 50%: no link within either group, a large one if merged
+    quiet, busy = (1, 99, 99, 9801), (50, 50, 50, 50)
+    assert compute_ror(*(x + y for x, y in zip(quiet, busy)))[1] > 10
+    ror, low, high = compute_stratified_ror([quiet, busy])
+    assert ror == pytest.approx(1.0, abs=0.02)
+    assert low < 1 < high
+    assert stratified_exact_two_sided([quiet, busy]) > 0.9
+
+    # Bands where everybody or nobody qualifies carry no evidence and must not break the maths
+    assert stratified_exact_two_sided([(5, 5, 0, 0)]) == 1.0
+    ror, low, high = compute_stratified_ror([(5, 5, 0, 0)])
+    assert low < 1 < high < float("inf")
+
+
+def test_frequent_posters_do_not_create_a_side_effect_signal(tmp_path: Path) -> None:
+    from reddit_research.analyze import _compute_ror_signals
+    from reddit_research.store import connect_db
+
+    settings = _stack_test_settings(tmp_path)
+    sub_dir = settings.raw_dir / "biohacking"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    posts = []
+
+    def add(user: str, titles: list[str]) -> None:
+        for t in titles:
+            posts.append({"id": f"p{len(posts)}", "subreddit": "biohacking", "author_hash": user, "created_utc": 1760000000 + len(posts), "title": t, "selftext": "", "score": 1, "num_comments": 0})
+
+    # Busy users: magnesium and nausea each come up for half of them, independently.
+    for i in range(40):
+        add(f"busy{i}", ["Magnesium daily" if i % 2 else "Hello", "Nausea all week" if i % 4 < 2 else "Hi"] + ["Just reading"] * 8)
+    # One-message users: neither comes up, except retatrutide users who really do report nausea.
+    for i in range(200):
+        add(f"quiet{i}", ["Just reading"])
+    for i in range(12):
+        add(f"reta{i}", ["Retatrutide gave me nausea" if i < 9 else "Retatrutide weekly"])
+    (sub_dir / "posts.jsonl").write_text("\n".join(json.dumps(x) for x in posts) + "\n", encoding="utf-8")
+    load_jsonl_into_db("biohacking", settings)
+    run_extraction("biohacking", settings)
+    conn = connect_db(settings)
+    try:
+        _, signals = _compute_ror_signals(conn, "biohacking", first_hand_only=False, min_signal_users=5)
+    finally:
+        conn.close()
+    by_compound = {s.compound: s for s in signals if s.symptom == "nausea_vomiting"}
+
+    magnesium = by_compound["magnesium"]
+    assert (magnesium.users_both, magnesium.users_product_only) == (10, 10)
+    assert magnesium.raw_ror > 5
+    assert magnesium.ror == pytest.approx(1.0, abs=0.05)
+    assert not magnesium.significant_ci and not magnesium.significant_fdr
+    assert by_compound["retatrutide"].significant_fdr
+
+
+def test_dictionaries_are_well_formed_and_llm_aliases_stay_out_of_raw_text() -> None:
+    config = REPO_ROOT / "config"
+    raw_products, _ = load_product_catalog(config / "products.yaml")
+    llm_products, _ = load_product_catalog(config / "products.yaml", for_llm=True)
+    raw_symptoms = load_symptom_patterns(config / "symptoms.yaml")
+    llm_symptoms = load_symptom_patterns(config / "symptoms.yaml", for_llm=True)
+
+    for patterns, key in ((llm_products, "compound"), (llm_symptoms, "symptom")):
+        owners: dict[str, set[str]] = {}
+        for p in patterns:
+            owners.setdefault(p.alias.lower(), set()).add(getattr(p, key))
+        assert {a: o for a, o in owners.items() if len(o) > 1} == {}
+
+    def products(text: str, patterns) -> list[str]:
+        return [m[0] for m in match_products_with_spans(text, patterns)[0]]
+
+    # Ambiguous words are ignored in posts, and match the LLM's answers only as the whole phrase
+    assert products("My blood test came back and my skin has a glow", raw_products) == []
+    assert products("Test", llm_products) == ["trt_testosterone"]
+    assert products("blood test", llm_products) == []
+    assert products("Running klow and elora", raw_products) == ["eloralintide", "glow_klow_blend"]
+
+    assert match_symptoms("I am so sick of burning money", raw_symptoms) == []
+    assert [m[0] for m in match_symptoms("burning", llm_symptoms)] == ["injection_site_reaction"]
+    assert match_symptoms("burning fat", llm_symptoms) == []
+
+
+def test_products_only_the_llm_recognises_count_as_users_of_that_product(tmp_path: Path) -> None:
+    from reddit_research.analyze import _compute_ror_signals
+    from reddit_research.extract_llm import LLMExtractionPayload, LLMMention, apply_llm_extractions_to_tables
+    from reddit_research.store import connect_db
+
+    settings = _stack_test_settings(tmp_path)
+    sub_dir = settings.raw_dir / "biohacking"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    post = {"id": "p1", "subreddit": "biohacking", "author_hash": "u1", "created_utc": 1760000000, "title": "Reta 2mg is fine but the glow gave me welts", "selftext": "", "score": 1, "num_comments": 0}
+    (sub_dir / "posts.jsonl").write_text(json.dumps(post) + "\n", encoding="utf-8")
+    load_jsonl_into_db("biohacking", settings)
+    run_extraction("biohacking", settings)
+
+    payload = LLMExtractionPayload(
+        mentions=[
+            LLMMention(product_raw="reta", experience_type="first_hand"),
+            LLMMention(product_raw="glow", experience_type="first_hand", side_effects=["welts"]),
+        ]
+    )
+    conn = connect_db(settings)
+    conn.execute(
+        "INSERT INTO llm_extractions VALUES (?, ?, ?, ?, ?)",
+        ["p1", "biohacking", "qwen2.5:14b", payload.model_dump_json(), 1760000100],
+    )
+    conn.close()
+
+    for _ in range(2):  # Applying twice must not duplicate anything
+        apply_llm_extractions_to_tables("biohacking", settings, model_name="qwen2.5:14b")
+        conn = connect_db(settings)
+        try:
+            rows = conn.execute(
+                "SELECT compound, match_source, stack_size FROM product_mentions ORDER BY compound"
+            ).fetchall()
+            _, signals = _compute_ror_signals(conn, "biohacking", first_hand_only=False, min_signal_users=1)
+        finally:
+            conn.close()
+        assert rows == [("glow_klow_blend", "llm", 2), ("retatrutide", "direct", 2)]
+        assert [(s.compound, s.symptom, s.users_both) for s in signals] == [
+            ("glow_klow_blend", "injection_site_reaction", 1)
+        ]

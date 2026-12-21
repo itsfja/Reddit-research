@@ -7,6 +7,9 @@
 # - Nearby negation phrases ("no nausea", "zero side effects", "fixed my
 #   insomnia") automatically flag `negated: true` so they are excluded from
 #   side-effect counts.
+# - `llm_aliases` (optional): used only on the local LLM's answers, and only when
+#   the whole phrase matches. For words that are too ambiguous to search for in
+#   ordinary posts (e.g. "test", "glow", "burning").
 # ---------------------------------------------------------------------------
 
 symptoms:
@@ -15,19 +18,23 @@ symptoms:
   # =========================================================================
   - symptom: skin_sensitivity_allodynia
     polarity: side_effect
-    aliases: ["allodynia", "skin sensitivity", "sensitive skin", "sunburn feeling", "skin feels like a sunburn", "skin hurts to touch", "hyperesthesia", "tingling skin"]
+    aliases: ["allodynia", "skin sensitivity", "sensitive skin", "sunburn feeling", "skin feels like a sunburn", "skin hurts to touch", "hyperesthesia", "tingling skin", "dysesthesia", "skin burning", "skin tingling", "skin pain"]
+    llm_aliases: ["skin sensations"]
 
   - symptom: injection_site_reaction
     polarity: side_effect
-    aliases: ["injection site reaction", "injection site", "isr", "pip", "post injection pain", "stings", "stinging", "burns when injecting", "welt", "red bump", "lump at injection", "bruising at injection", "spicy"]
+    aliases: ["injection site reaction", "injection site", "isr", "pip", "post injection pain", "stings", "stinging", "burns when injecting", "welt", "red bump", "lump at injection", "bruising at injection", "spicy", "welts", "site reaction", "injection sting", "pain on injection", "burning on injection", "painful injection", "red bumps"]
+    llm_aliases: ["bruising", "bruises", "redness", "burning", "sting", "red marks", "lump", "lumps"]
 
   - symptom: sulfur_burps
     polarity: side_effect
     aliases: ["sulfur burps", "sulphur burps", "egg burps", "rotten egg burps", "burping"]
+    llm_aliases: ["burps"]
 
   - symptom: nausea_vomiting
     polarity: side_effect
-    aliases: ["nausea", "nauseous", "nauseated", "vomiting", "threw up", "throwing up", "queasy", "felt sick", "made me sick"]
+    aliases: ["nausea", "nauseous", "nauseated", "vomiting", "threw up", "throwing up", "queasy", "felt sick", "made me sick", "puking", "gagging", "feeling sick"]
+    llm_aliases: ["sick", "sickness"]
 
   - symptom: constipation
     polarity: side_effect
@@ -35,19 +42,22 @@ symptoms:
 
   - symptom: diarrhea_gi_upset
     polarity: side_effect
-    aliases: ["diarrhea", "diarrhoea", "loose stools", "stomach upset", "upset stomach", "stomach ache", "stomach pain", "stomach cramps", "cramping", "bloating", "bloated", "gi issues", "gi distress", "gi side effects", "gut issues"]
+    aliases: ["diarrhea", "diarrhoea", "loose stools", "stomach upset", "upset stomach", "stomach ache", "stomach pain", "stomach cramps", "cramping", "bloating", "bloated", "gi issues", "gi distress", "gi side effects", "gut issues", "loose stool", "gi upset", "gi sides", "gassy"]
+    llm_aliases: ["stomach issues", "stomach discomfort", "stomach pains", "digestive issues", "digestive problems", "gastrointestinal issues", "gastro issues", "bowel issues", "gas", "bloat", "cramps", "gi effects", "frequent bowel movements", "increased bowel movements"]
 
   - symptom: acid_reflux
     polarity: side_effect
-    aliases: ["acid reflux", "heartburn", "gerd", "indigestion", "delayed gastric emptying", "gastroparesis"]
+    aliases: ["acid reflux", "heartburn", "gerd", "indigestion", "delayed gastric emptying", "gastroparesis", "slow gastric emptying", "slowed gastric emptying", "slowed digestion", "slow digestion", "slower digestion"]
+    llm_aliases: ["reflux"]
 
   - symptom: food_aversion_too_suppressed
     polarity: side_effect
-    aliases: ["food aversion", "cant eat", "can't eat", "force myself to eat", "zero appetite", "no appetite at all", "struggling to eat"]
+    aliases: ["food aversion", "cant eat", "can't eat", "force myself to eat", "zero appetite", "no appetite at all", "struggling to eat", "loss of appetite", "lack of appetite", "inability to eat", "unable to eat", "difficulty eating", "barely able to eat", "could barely eat", "couldn't eat", "struggle to eat", "forgetting to eat", "excessive appetite suppression"]
+    llm_aliases: ["hard to eat", "forced to eat", "no appetite", "appetite loss", "undereating", "malnutrition", "inability to eat enough"]
 
   - symptom: elevated_heart_rate
     polarity: side_effect
-    aliases: ["elevated heart rate", "high heart rate", "higher rhr", "rhr spike", "resting heart rate", "heart rate went up", "heart rate increased", "palpitations", "racing heart", "heart racing", "tachycardia", "pounding heart"]
+    aliases: ["elevated heart rate", "high heart rate", "higher rhr", "rhr spike", "resting heart rate", "heart rate went up", "heart rate increased", "palpitations", "racing heart", "heart racing", "tachycardia", "pounding heart", "increased heart rate", "increase in heart rate", "heart rate increase", "higher heart rate", "raised heart rate", "raises heart rate", "rapid heart rate", "increased heartbeat", "heart pounding", "rhr increase"]
 
   - symptom: hypoglycemia_low_sugar
     polarity: side_effect
@@ -55,14 +65,16 @@ symptoms:
 
   - symptom: water_retention_edema
     polarity: side_effect
-    aliases: ["water retention", "retaining water", "edema", "swollen hands", "swollen ankles", "carpal tunnel", "numb fingers", "tingling hands", "puffy face"]
+    aliases: ["water retention", "retaining water", "edema", "swollen hands", "swollen ankles", "carpal tunnel", "numb fingers", "tingling hands", "puffy face", "fluid retention", "water weight gain", "facial puffiness", "numb hands"]
+    llm_aliases: ["water weight", "puffiness"]
 
   # =========================================================================
   # SLEEP, MOOD & NEUROLOGICAL SIDE EFFECTS
   # =========================================================================
   - symptom: insomnia
     polarity: side_effect
-    aliases: ["insomnia", "couldn't sleep", "couldnt sleep", "cant sleep", "can't sleep", "trouble sleeping", "kept me awake", "wired at night", "waking up at 3am", "sleep disruption", "ruined my sleep", "wrecked my sleep", "poor sleep", "bad sleep"]
+    aliases: ["insomnia", "couldn't sleep", "couldnt sleep", "cant sleep", "can't sleep", "trouble sleeping", "kept me awake", "wired at night", "waking up at 3am", "sleep disruption", "ruined my sleep", "wrecked my sleep", "poor sleep", "bad sleep", "worse sleep", "worsened sleep", "wrecked sleep", "ruined sleep", "terrible sleep", "horrible sleep", "broken sleep", "disrupted sleep", "reduced sleep quality"]
+    llm_aliases: ["sleep issues", "sleep disturbance", "sleep disturbances", "sleep problems", "difficulty falling asleep", "difficulty sleeping", "inability to sleep", "reduced sleep duration"]
 
   - symptom: vivid_dreams
     polarity: side_effect
@@ -70,19 +82,22 @@ symptoms:
 
   - symptom: fatigue_lethargy
     polarity: side_effect
-    aliases: ["fatigue", "fatigued", "exhausted", "exhaustion", "groggy", "grogginess", "drowsy", "drowsiness", "lethargic", "lethargy", "made me tired", "so tired", "wiped out", "sluggish", "hangover feeling", "low energy"]
+    aliases: ["fatigue", "fatigued", "exhausted", "exhaustion", "groggy", "grogginess", "drowsy", "drowsiness", "lethargic", "lethargy", "made me tired", "so tired", "wiped out", "sluggish", "hangover feeling", "low energy", "tiredness", "sleepiness", "sluggishness"]
+    llm_aliases: ["no energy", "lack of energy", "tired all the time", "tired", "sleepy", "less energy", "feeling tired", "drained", "hangover", "severe hangover"]
 
   - symptom: anxiety_jitters
     polarity: side_effect
-    aliases: ["anxiety", "anxious", "jittery", "jitters", "panic attack", "on edge", "restless", "restlessness", "wired", "agitated", "agitation", "irritable", "irritability"]
+    aliases: ["anxiety", "anxious", "jittery", "jitters", "panic attack", "on edge", "restless", "restlessness", "wired", "agitated", "agitation", "irritable", "irritability", "jitteriness"]
+    llm_aliases: ["panic attacks", "racing thoughts", "nervousness", "panic"]
 
   - symptom: anhedonia_blunting
     polarity: side_effect
-    aliases: ["anhedonia", "emotionally flat", "emotional blunting", "emotionally numb", "numbness", "apathy", "apathetic", "no motivation", "lost motivation", "depressed", "depression", "low mood", "mood tanked"]
+    aliases: ["anhedonia", "emotionally flat", "emotional blunting", "emotionally numb", "numbness", "apathy", "apathetic", "no motivation", "lost motivation", "depressed", "depression", "low mood", "mood tanked", "reduced motivation", "emotional flatness", "flat mood", "anedonia"]
+    llm_aliases: ["loss of motivation", "lack of motivation", "low motivation"]
 
   - symptom: brain_fog
     polarity: side_effect
-    aliases: ["brain fog", "foggy", "spacey", "cognitive dulling", "hard to focus", "cloudy head"]
+    aliases: ["brain fog", "foggy", "spacey", "cognitive dulling", "hard to focus", "cloudy head", "mental fog", "spaced out"]
 
   - symptom: headache
     polarity: side_effect
@@ -90,18 +105,21 @@ symptoms:
 
   - symptom: dizziness
     polarity: side_effect
-    aliases: ["dizzy", "dizziness", "lightheaded", "lightheadedness", "vertigo", "orthostatic"]
+    aliases: ["dizzy", "dizziness", "lightheaded", "lightheadedness", "vertigo", "orthostatic", "near fainting"]
+    llm_aliases: ["passing out", "passed out"]
 
   # =========================================================================
   # DERMATOLOGICAL, HORMONAL, MUSCULOSKELETAL & LAB SIDE EFFECTS
   # =========================================================================
   - symptom: flushing_rash
     polarity: side_effect
-    aliases: ["flushing", "flushed", "niacin flush", "skin rash", "rash", "hives", "itchy skin", "itching", "acne", "breakouts"]
+    aliases: ["flushing", "flushed", "niacin flush", "skin rash", "rash", "hives", "itchy skin", "itching", "acne", "breakouts", "itchiness", "skin irritation"]
+    llm_aliases: ["pimples", "flush", "itchy", "itch", "irritation"]
 
   - symptom: libido_loss
     polarity: side_effect
-    aliases: ["low libido", "killed my libido", "no libido", "erectile dysfunction", "loss of libido", "tanked my libido"]
+    aliases: ["low libido", "killed my libido", "no libido", "erectile dysfunction", "loss of libido", "tanked my libido", "reduced libido", "decreased libido", "libido tanked", "libido loss", "reduced sex drive", "loss of sex drive", "loss of interest in sex", "drop in libido", "anorgasmia"]
+    llm_aliases: ["sexual side effects", "libido issues"]
 
   - symptom: hair_loss
     polarity: side_effect
@@ -109,15 +127,18 @@ symptoms:
 
   - symptom: muscle_loss
     polarity: side_effect
-    aliases: ["muscle loss", "losing muscle", "lost muscle", "lean mass loss"]
+    aliases: ["muscle loss", "losing muscle", "lost muscle", "lean mass loss", "muscle mass loss"]
+    llm_aliases: ["muscle wasting"]
 
   - symptom: joint_muscle_pain
     polarity: side_effect
     aliases: ["joint pain", "joint stiffness", "aching joints", "muscle cramps", "body aches"]
+    llm_aliases: ["muscle pain", "muscle aches", "joint aches"]
 
   - symptom: blood_pressure_change
     polarity: side_effect
     aliases: ["high blood pressure", "low blood pressure", "blood pressure spike", "bp spike", "hypertension"]
+    llm_aliases: ["elevated blood pressure"]
 
   - symptom: liver_kidney_markers
     polarity: side_effect
@@ -125,7 +146,63 @@ symptoms:
 
   - symptom: cold_chills
     polarity: side_effect
-    aliases: ["freezing cold", "always cold", "chills", "cold hands", "cold feet"]
+    aliases: ["freezing cold", "always cold", "chills", "cold hands", "cold feet", "feeling cold"]
+
+  # =========================================================================
+  # SIDE EFFECTS ADDED FROM THE LOCAL LLM'S ANSWERS
+  # =========================================================================
+  - symptom: allergic_reaction
+    polarity: side_effect
+    aliases: ["allergic reaction", "allergic reactions", "anaphylaxis", "anaphylactic", "histamine reaction", "histamine response", "throat closing"]
+
+  - symptom: dehydration_dry_mouth
+    polarity: side_effect
+    aliases: ["dehydration", "dehydrated", "dry mouth", "increased thirst", "electrolyte imbalance", "electrolyte imbalances"]
+    llm_aliases: ["thirst"]
+
+  - symptom: chest_pain_breathlessness
+    polarity: side_effect
+    aliases: ["chest pain", "chest pains", "chest tightness", "shortness of breath", "difficulty breathing", "air hunger"]
+
+  - symptom: tingling_nerve_symptoms
+    polarity: side_effect
+    aliases: ["pins and needles"]
+    llm_aliases: ["nerve pain", "tingling"]
+
+  - symptom: weakness_strength_loss
+    polarity: side_effect
+    llm_aliases: ["weakness", "reduced strength", "muscle weakness"]
+
+  - symptom: sweating_hot_flashes
+    polarity: side_effect
+    aliases: ["hot flashes", "night sweats", "cold sweats"]
+    llm_aliases: ["sweating", "sweats", "feeling hot"]
+
+  - symptom: flu_like_malaise
+    polarity: side_effect
+    aliases: ["flu-like symptoms", "flu like symptoms", "flu-like feeling"]
+    llm_aliases: ["feeling unwell", "fever"]
+
+  - symptom: mood_swings_anger
+    polarity: side_effect
+    llm_aliases: ["mood swings", "moodiness", "anger", "moody"]
+
+  - symptom: vision_changes
+    polarity: side_effect
+    aliases: ["blurry vision", "blurred vision"]
+    llm_aliases: ["vision loss", "vision issues"]
+
+  - symptom: gallbladder_pancreas
+    polarity: side_effect
+    llm_aliases: ["gallstones", "gallbladder problems", "pancreatitis"]
+
+  - symptom: copper_uglies
+    polarity: side_effect
+    aliases: ["copper uglies"]
+
+  - symptom: priapism
+    polarity: side_effect
+    aliases: ["priapism", "prolonged erection"]
 
   # =========================================================================
   # PERCEIVED BENEFITS / GOALS ACHIEVED
