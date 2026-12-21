@@ -15,7 +15,9 @@ from .extract_llm import (
     DEFAULT_DOT_EVERY,
     DEFAULT_LOCAL_ENDPOINT,
     DEFAULT_QWEN_MODEL,
+    DEFAULT_WORKERS,
     MAGNITUDE_DEFAULT_MODEL,
+    MAGNITUDE_DEFAULT_WORKERS,
     MAGNITUDE_ENDPOINT,
     apply_llm_extractions_to_tables,
     format_model_presets,
@@ -40,6 +42,13 @@ def _non_negative_int(raw: str) -> int:
     value = int(raw)
     if value < 0:
         raise argparse.ArgumentTypeError("must be 0 or greater")
+    return value
+
+
+def _positive_int(raw: str) -> int:
+    value = int(raw)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or greater")
     return value
 
 
@@ -147,6 +156,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             f"Local OpenAI-compatible endpoint (default: {DEFAULT_LOCAL_ENDPOINT}; "
             f"with --engine magnitude: {MAGNITUDE_ENDPOINT})"
+        ),
+    )
+    p_llm.add_argument(
+        "--workers",
+        type=_positive_int,
+        default=None,
+        help=(
+            f"Messages to send to the engine at once (default: {DEFAULT_WORKERS}; "
+            f"with --engine magnitude: {MAGNITUDE_DEFAULT_WORKERS})"
         ),
     )
     p_llm.add_argument(
@@ -329,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
             think=args.think,
             allow_remote=args.allow_remote,
             dot_every=args.dot_every,
+            workers=args.workers or (MAGNITUDE_DEFAULT_WORKERS if use_magnitude else DEFAULT_WORKERS),
         )
         remaining = max(0, res.candidate_messages - res.already_cached - res.processed_now)
         preset = get_model_preset(res.model_name)

@@ -25,6 +25,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -48,6 +50,9 @@ MAGNITUDE_DEFAULT_MODEL = "magnitude-qwen4-35b-a3b"
 # Magnitude IDs for models on this machine. Any other ID may belong to a remote provider.
 MAGNITUDE_LOCAL_PREFIXES = ("local:", "hf:")
 
+DEFAULT_WORKERS = 1
+# Benchmarked with Qwen4 35B-A3B on a 16 GB RX 9070 XT: 4 was fastest, 8 was slower than 1-4
+MAGNITUDE_DEFAULT_WORKERS = 4
 DEFAULT_DOT_EVERY = 25
 DOTS_PER_STATUS_LINE = 10
 
@@ -500,11 +505,15 @@ def run_local_llm_extraction(
     think: bool = False,
     allow_remote: bool = False,
     dot_every: int = DEFAULT_DOT_EVERY,
+    workers: int = DEFAULT_WORKERS,
 ) -> LLMRunSummary:
     """Run resumable local LLM extraction over pre-filtered candidate messages.
 
     Prints one keepalive dot per `dot_every` messages attempted (including
     failures), and a status line every `DOTS_PER_STATUS_LINE` dots. 0 disables both.
+
+    `workers` requests run at once. The first message always runs alone so the
+    model loads before the others start, and only this thread touches DuckDB.
     """
     sub_clean = subreddit.strip().lower().removeprefix("r/")
     resolved_model = resolve_model_name(model_name)
@@ -532,19 +541,36 @@ def run_local_llm_extraction(
     started = time.monotonic()
     processed = 0
     failed = 0
+
+    def extract(row: tuple[str, str, str], timeout_seconds: int) -> tuple[str, LLMExtractionPayload | None]:
+        msg_id, text, context_text = row
+        try:
+            return msg_id, call_local_llm(
+                text,
+                context_text,
+                endpoint=endpoint,
+                model_name=resolved_model,
+                timeout_seconds=timeout_seconds,
+                think=think,
+                allow_remote=allow_remote,
+            )
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValidationError, KeyError):
+            return msg_id, None
+
+    def results() -> Iterator[tuple[str, LLMExtractionPayload | None]]:
+        if pending:
+            yield extract(pending[0], FIRST_REQUEST_TIMEOUT_SECONDS)
+        futures = [pool.submit(extract, row, REQUEST_TIMEOUT_SECONDS) for row in pending[1:]]
+        for future in as_completed(futures):
+            yield future.result()
+
     conn = connect_db(settings)
+    pool = ThreadPoolExecutor(max_workers=workers)
     try:
-        for attempted, (msg_id, text, context_text) in enumerate(pending, 1):
-            try:
-                payload = call_local_llm(
-                    text,
-                    context_text,
-                    endpoint=endpoint,
-                    model_name=resolved_model,
-                    timeout_seconds=FIRST_REQUEST_TIMEOUT_SECONDS if attempted == 1 else REQUEST_TIMEOUT_SECONDS,
-                    think=think,
-                    allow_remote=allow_remote,
-                )
+        for attempted, (msg_id, payload) in enumerate(results(), 1):
+            if payload is None:
+                failed += 1
+            else:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO llm_extractions
@@ -554,8 +580,6 @@ def run_local_llm_extraction(
                     [msg_id, sub_clean, resolved_model, payload.model_dump_json(), int(time.time())],
                 )
                 processed += 1
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValidationError, KeyError):
-                failed += 1
 
             if dot_every > 0 and attempted % dot_every == 0:
                 _emit_progress_dots(1)
@@ -564,6 +588,8 @@ def run_local_llm_extraction(
                     elapsed = time.monotonic() - started
                     print(_format_status_line(attempted, len(pending), failed, elapsed), flush=True)
     finally:
+        # On Ctrl+C, drop queued messages and wait only for those already being processed
+        pool.shutdown(wait=True, cancel_futures=True)
         _flush_dots_newline()
         conn.close()
 

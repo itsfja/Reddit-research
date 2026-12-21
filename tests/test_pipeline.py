@@ -911,6 +911,14 @@ def test_extract_llm_engine_defaults_and_progress_dots(tmp_path: Path, monkeypat
         return llm_mod.LLMExtractionPayload()
 
     monkeypatch.setattr(llm_mod, "call_local_llm", fake_call)
+    real_run = llm_mod.run_local_llm_extraction
+    workers_used: list[int] = []
+
+    def spy_run(*args, **kwargs):
+        workers_used.append(kwargs["workers"])
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(cli_mod, "run_local_llm_extraction", spy_run)
     assert cli_mod.main(["extract-llm", "--engine", "magnitude", "--dot-every", "2"]) == 0
     lines = capsys.readouterr().out.splitlines()
     # Failures count towards dots; the trailing partial row is closed before the summary
@@ -927,3 +935,67 @@ def test_extract_llm_engine_defaults_and_progress_dots(tmp_path: Path, monkeypat
     assert len(capsys.readouterr().out.splitlines()) == 1
     assert calls[0]["endpoint"] == llm_mod.DEFAULT_LOCAL_ENDPOINT
     assert calls[0]["model_name"] == llm_mod.DEFAULT_QWEN_MODEL
+    assert cli_mod.main(["extract-llm", "--engine", "magnitude", "--workers", "2", "--dot-every", "0"]) == 0
+    assert workers_used == [4, 1, 2]
+
+
+def test_extract_llm_workers_run_in_parallel_after_first_message(tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time
+    import urllib.error
+
+    import pytest
+    from reddit_research import extract_llm as llm_mod
+    from reddit_research.store import connect_db
+
+    settings = Settings(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        raw_dir=tmp_path / "data" / "raw",
+        db_path=tmp_path / "data" / "db" / "test.duckdb",
+        config_dir=REPO_ROOT / "config",
+        reports_dir=tmp_path / "reports",
+    )
+    pending = [(f"m{i}", f"m{i}", "") for i in range(9)]
+    monkeypatch.setattr(llm_mod, "get_candidate_messages", lambda *a, **k: (9, 0, pending))
+    barrier = threading.Barrier(4)
+    first_done = threading.Event()
+
+    def fake_call(text, *_args, **_kwargs):
+        if text == "m0":
+            first_done.set()
+        else:
+            assert first_done.is_set()
+            barrier.wait(timeout=10)  # passes only if 4 requests are in flight together
+        if text == "m3":
+            raise urllib.error.URLError("down")
+        return llm_mod.LLMExtractionPayload(mentions=[llm_mod.LLMMention(product_raw=text)])
+
+    monkeypatch.setattr(llm_mod, "call_local_llm", fake_call)
+    res = llm_mod.run_local_llm_extraction("biohacking", settings, workers=4)
+    assert (res.processed_now, res.failed_count) == (8, 1)
+
+    # Each result is stored against its own message, whatever order they finish in
+    conn = connect_db(settings)
+    rows = dict(conn.execute("SELECT message_id, extracted_json FROM llm_extractions").fetchall())
+    conn.close()
+    assert set(rows) == {m for m, _, _ in pending} - {"m3"}
+    assert all(json.loads(v)["mentions"][0]["product_raw"] == k for k, v in rows.items())
+
+    # Ctrl+C drops the queue rather than working through it
+    started: list[str] = []
+
+    def slow_call(text, *_args, **_kwargs):
+        started.append(text)
+        time.sleep(0.01)
+        return llm_mod.LLMExtractionPayload()
+
+    def press_ctrl_c(_count):
+        raise KeyboardInterrupt
+
+    pending[:] = [(f"m{i}", f"m{i}", "") for i in range(500)]
+    monkeypatch.setattr(llm_mod, "call_local_llm", slow_call)
+    monkeypatch.setattr(llm_mod, "_emit_progress_dots", press_ctrl_c)
+    with pytest.raises(KeyboardInterrupt):
+        llm_mod.run_local_llm_extraction("biohacking", settings, workers=4, dot_every=5)
+    assert len(started) < 100

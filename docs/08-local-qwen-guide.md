@@ -89,6 +89,16 @@ reddit-research apply-llm --subreddit biohacking --model magnitude-qwen4-35b-a3b
 ```
 For another model, pass its exact ID from `http://127.0.0.1:10100/inference/v1/models` to `--model`, and use the same ID with `apply-llm`. Results are cached per model, so Magnitude runs do not reuse Ollama results.
 
+### Sending Several Messages at Once
+`--workers N` sends N messages to the engine at a time. Magnitude defaults to 4 and Ollama to 1 (not benchmarked). Measured with Qwen4 35B-A3B on Magnitude (RX 9070 XT, the same 100 messages):
+
+| Workers | Seconds per message | Slowest message |
+|---:|---:|---:|
+| 1 | 4.0-4.3 | 13s |
+| 2 | 3.6 | 28s |
+| **4** | **2.9** | 43s |
+| 8 | 4.2 | 99s (close to the 120s limit) |
+
 ### Progress Dots
 `extract-llm` prints one dot per 25 messages attempted (including failures), and a status line with failures, speed and time left every 10 dots. Change this with `--dot-every 100`, or turn it off with `--dot-every 0`.
 
