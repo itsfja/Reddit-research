@@ -81,8 +81,31 @@ reddit-research analyze --subreddit biohacking --out reports\qwen_biohacking.md
 reddit-research dashboard --subreddits biohacking Biohackers --out reports\dashboard_qwen.html
 ```
 
+### Alternative: Use Magnitude Instead of Ollama
+With [Magnitude](https://magnitude.dev) running, add `--engine magnitude`. It defaults to the `magnitude-qwen4-35b-a3b` alias (your LM Studio Qwen4 35B-A3B):
+```powershell
+reddit-research extract-llm --subreddit biohacking --engine magnitude --limit 50
+reddit-research apply-llm --subreddit biohacking --model magnitude-qwen4-35b-a3b
+```
+For another model, pass its exact ID from `http://127.0.0.1:10100/inference/v1/models` to `--model`, and use the same ID with `apply-llm`. Results are cached per model, so Magnitude runs do not reuse Ollama results.
+
+### Sending Several Messages at Once
+`--workers N` sends N messages to the engine at a time. Magnitude defaults to 4 and Ollama to 1 (not benchmarked). Measured with Qwen4 35B-A3B on Magnitude (RX 9070 XT, the same 100 messages):
+
+| Workers | Seconds per message | Slowest message |
+|---:|---:|---:|
+| 1 | 4.0-4.3 | 13s |
+| 2 | 3.6 | 28s |
+| **4** | **2.9** | 43s |
+| 8 | 4.2 | 99s (close to the 120s limit) |
+
+### Progress Dots
+`extract-llm` prints one dot per 25 messages attempted (including failures), and a status line with failures, speed and time left every 10 dots. Change this with `--dot-every 100`, or turn it off with `--dot-every 0`.
+
 ---
 
 ## 5. Built-In Spend Safety Guardrail
 
-`extract_llm.py` enforces a hard check: **it refuses any endpoint outside `localhost` / `127.0.0.1` / private LAN IPs (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`)** unless you deliberately pass `--allow-remote`. It is impossible to accidentally send requests to a paid cloud API.
+`extract_llm.py` enforces a hard check: **it refuses any endpoint outside `localhost` / `127.0.0.1` / private LAN IPs (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`)** unless you deliberately pass `--allow-remote`.
+
+Magnitude can itself be configured with paid remote providers, so on Magnitude endpoints only model IDs starting `local:` or `hf:` are accepted unless you pass `--allow-remote`.

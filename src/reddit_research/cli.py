@@ -12,8 +12,13 @@ from .backup import backup_database
 from .config import Settings
 from .dashboard import generate_dashboard_html
 from .extract_llm import (
+    DEFAULT_DOT_EVERY,
     DEFAULT_LOCAL_ENDPOINT,
     DEFAULT_QWEN_MODEL,
+    DEFAULT_WORKERS,
+    MAGNITUDE_DEFAULT_MODEL,
+    MAGNITUDE_DEFAULT_WORKERS,
+    MAGNITUDE_ENDPOINT,
     apply_llm_extractions_to_tables,
     format_model_presets,
     get_model_preset,
@@ -31,6 +36,20 @@ def _parse_date(date_str: str | None) -> int | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return int(dt.timestamp())
+
+
+def _non_negative_int(raw: str) -> int:
+    value = int(raw)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or greater")
+    return value
+
+
+def _positive_int(raw: str) -> int:
+    value = int(raw)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or greater")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -113,19 +132,46 @@ def build_parser() -> argparse.ArgumentParser:
     # extract-llm (Stage B local Qwen via Ollama/vLLM)
     p_llm = sub.add_parser(
         "extract-llm",
-        help="Run resumable Stage-B extraction via local Qwen (Ollama/vLLM, £0 localhost/LAN guardrail).",
+        help="Run resumable Stage-B extraction via local Qwen (Ollama/vLLM/Magnitude, £0 localhost/LAN guardrail).",
     )
     p_llm.add_argument("--subreddit", default="biohacking")
     p_llm.add_argument(
+        "--engine",
+        choices=["ollama", "magnitude"],
+        default="ollama",
+        help="Local engine; sets the default endpoint and model (default: ollama, also fine for vLLM)",
+    )
+    p_llm.add_argument(
         "--model",
-        default=DEFAULT_QWEN_MODEL,
-        help=f"Preset alias (e.g. qwen4-35b-a3b, qwen3.6-35b-a3b, qwen3.5-35b-a3b, qwen2.5-14b) or raw Ollama tag (default: {DEFAULT_QWEN_MODEL})",
+        default=None,
+        help=(
+            "Preset alias (e.g. qwen4-35b-a3b, qwen3.6-35b-a3b, qwen3.5-35b-a3b, qwen2.5-14b), raw Ollama tag, "
+            f"or Magnitude model ID (default: {DEFAULT_QWEN_MODEL}; with --engine magnitude: {MAGNITUDE_DEFAULT_MODEL})"
+        ),
     )
     p_llm.add_argument("--list-models", action="store_true", help="List built-in local Qwen presets and exit")
     p_llm.add_argument(
         "--endpoint",
-        default=DEFAULT_LOCAL_ENDPOINT,
-        help=f"Local OpenAI-compatible endpoint (default: {DEFAULT_LOCAL_ENDPOINT})",
+        default=None,
+        help=(
+            f"Local OpenAI-compatible endpoint (default: {DEFAULT_LOCAL_ENDPOINT}; "
+            f"with --engine magnitude: {MAGNITUDE_ENDPOINT})"
+        ),
+    )
+    p_llm.add_argument(
+        "--workers",
+        type=_positive_int,
+        default=None,
+        help=(
+            f"Messages to send to the engine at once (default: {DEFAULT_WORKERS}; "
+            f"with --engine magnitude: {MAGNITUDE_DEFAULT_WORKERS})"
+        ),
+    )
+    p_llm.add_argument(
+        "--dot-every",
+        type=_non_negative_int,
+        default=DEFAULT_DOT_EVERY,
+        help=f"Print a keepalive dot every N messages attempted (default: {DEFAULT_DOT_EVERY}, 0 = off)",
     )
     p_llm.add_argument(
         "--all-product-messages",
@@ -289,16 +335,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.list_models:
             print(format_model_presets())
             return 0
+        use_magnitude = args.engine == "magnitude"
         res = run_local_llm_extraction(
             args.subreddit,
             settings,
-            endpoint=args.endpoint,
-            model_name=args.model,
+            endpoint=args.endpoint or (MAGNITUDE_ENDPOINT if use_magnitude else DEFAULT_LOCAL_ENDPOINT),
+            model_name=args.model or (MAGNITUDE_DEFAULT_MODEL if use_magnitude else DEFAULT_QWEN_MODEL),
             symptoms_or_doses_only=not args.all_product_messages,
             limit=args.limit,
             dry_run=args.dry_run,
             think=args.think,
             allow_remote=args.allow_remote,
+            dot_every=args.dot_every,
+            workers=args.workers or (MAGNITUDE_DEFAULT_WORKERS if use_magnitude else DEFAULT_WORKERS),
         )
         remaining = max(0, res.candidate_messages - res.already_cached - res.processed_now)
         preset = get_model_preset(res.model_name)

@@ -1,4 +1,4 @@
-"""Optional Stage-B structured extractor for local open-weights LLMs (e.g., Qwen on Ollama/vLLM).
+"""Optional Stage-B structured extractor for local open-weights LLMs (e.g., Qwen on Ollama/vLLM/Magnitude).
 
 Key design guarantees:
 1. STRICT £0 SPEND GUARDRAIL: By default, refuses any endpoint outside localhost
@@ -25,6 +25,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -38,10 +40,25 @@ from .extract_rules import (
     match_products_with_spans,
     match_symptoms,
 )
+from .fetch import _emit_progress_dots, _flush_dots_newline
 from .store import connect_db
 
 DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1/chat/completions"
 DEFAULT_QWEN_MODEL = "qwen2.5:14b"
+MAGNITUDE_ENDPOINT = "http://127.0.0.1:10100/inference/v1/chat/completions"
+MAGNITUDE_DEFAULT_MODEL = "magnitude-qwen4-35b-a3b"
+# Magnitude IDs for models on this machine. Any other ID may belong to a remote provider.
+MAGNITUDE_LOCAL_PREFIXES = ("local:", "hf:")
+
+DEFAULT_WORKERS = 1
+# Benchmarked with Qwen4 35B-A3B on a 16 GB RX 9070 XT: 4 was fastest, 8 was slower than 1-4
+MAGNITUDE_DEFAULT_WORKERS = 4
+DEFAULT_DOT_EVERY = 25
+DOTS_PER_STATUS_LINE = 10
+
+REQUEST_TIMEOUT_SECONDS = 120
+# The first request also waits for the model to load (~4 min seen for a 35B model on Magnitude)
+FIRST_REQUEST_TIMEOUT_SECONDS = 600
 
 
 @dataclass(frozen=True)
@@ -111,10 +128,17 @@ _MODEL_SHORTHANDS: dict[str, str] = {
     "35ba3b": "qwen4-35b-a3b",
 }
 
+# Short names for exact Magnitude model IDs (listed at /inference/v1/models)
+_MAGNITUDE_ALIASES: dict[str, str] = {
+    MAGNITUDE_DEFAULT_MODEL: "local:qwen4-35b-a3b-q4_k_s:851508cbdd89",
+}
+
 
 def resolve_model_name(model_or_alias: str) -> str:
-    """Resolve a friendly preset name (e.g. 'qwen4-35b-a3b' or '35ba3b') to its Ollama model tag."""
+    """Resolve a friendly preset name (e.g. 'qwen4-35b-a3b' or '35ba3b') to its Ollama tag or Magnitude ID."""
     key = model_or_alias.strip().lower()
+    if key in _MAGNITUDE_ALIASES:
+        return _MAGNITUDE_ALIASES[key]
     if key in _MODEL_SHORTHANDS:
         key = _MODEL_SHORTHANDS[key]
     if key in LOCAL_MODEL_PRESETS:
@@ -142,6 +166,9 @@ def format_model_presets() -> str:
         lines.append(f"    Arch:   {p.architecture} (~{p.est_seconds_per_msg:.1f}s/msg est.)")
         lines.append(f"    Memory: {p.memory_note}")
         lines.append(f"    Notes:  {p.notes}\n")
+    lines.append("=== Magnitude Models (use with --engine magnitude) ===")
+    for alias, model_id in _MAGNITUDE_ALIASES.items():
+        lines.append(f"  {alias} -> {model_id}")
     return "\n".join(lines)
 
 
@@ -258,6 +285,37 @@ def is_local_or_lan_url(url: str) -> bool:
     return bool(resolved_ips) and all(_is_local_or_private_ip(ip) for ip in resolved_ips)
 
 
+def _is_magnitude_model(resolved_model: str) -> bool:
+    return resolved_model.lower().startswith(MAGNITUDE_LOCAL_PREFIXES)
+
+
+def _check_spend_guardrail(endpoint: str, resolved_model: str, *, allow_remote: bool) -> None:
+    """Refuse any endpoint or Magnitude model that could leave this machine/LAN."""
+    if allow_remote:
+        return
+    if not is_local_or_lan_url(endpoint):
+        raise ValueError(
+            f"Refusing non-local LLM endpoint {endpoint!r} under £0 external spend policy. "
+            "Use a localhost/LAN Ollama, vLLM or Magnitude server, or pass --allow-remote only with explicit approval."
+        )
+    # Magnitude can be configured with paid remote providers, which a localhost URL check cannot see.
+    is_magnitude_endpoint = urllib.parse.urlparse(endpoint).path.startswith("/inference/")
+    if is_magnitude_endpoint and not _is_magnitude_model(resolved_model):
+        raise ValueError(
+            f"Refusing Magnitude model {resolved_model!r} under £0 external spend policy. "
+            "Only IDs starting 'local:' or 'hf:' are known to run on your own hardware."
+        )
+
+
+def _strict_payload_schema() -> dict[str, Any]:
+    """JSON Schema for the payload with every field required, so the model cannot skip any."""
+    schema = LLMExtractionPayload.model_json_schema()
+    for obj in (schema, *schema.get("$defs", {}).values()):
+        obj["required"] = list(obj["properties"])
+        obj["additionalProperties"] = False
+    return schema
+
+
 def _strip_json_fences(raw_text: str) -> str:
     """Clean accidental markdown fences or <think>...</think> blocks from local models."""
     text = raw_text.strip()
@@ -281,7 +339,7 @@ def build_llm_request_body(
     model_name: str = DEFAULT_QWEN_MODEL,
     think: bool = False,
 ) -> dict[str, Any]:
-    """Construct the OpenAI-compatible JSON body for Ollama/vLLM local extraction."""
+    """Construct the OpenAI-compatible JSON body for Ollama/vLLM/Magnitude local extraction."""
     resolved = resolve_model_name(model_name)
     user_prompt = (
         f"Parent Context (for resolving 'it'/'this' only):\n{context_text[:450] if context_text else '(none)'}\n\n"
@@ -297,6 +355,15 @@ def build_llm_request_body(
             {"role": "user", "content": user_prompt},
         ],
     }
+    if _is_magnitude_model(resolved):
+        # Magnitude silently ignores Ollama's `think` and reasons by default, so always be explicit.
+        body["enable_thinking"] = think
+        body["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "llm_extraction", "strict": True, "schema": _strict_payload_schema()},
+        }
+        return body
+
     # For Qwen3/3.5/3.6/4 thinking models (like 35B-A3B), pass think=False by default
     # so extraction stays fast instead of emitting long chain-of-thought reasoning.
     preset = get_model_preset(resolved)
@@ -314,16 +381,12 @@ def call_local_llm(
     *,
     endpoint: str = DEFAULT_LOCAL_ENDPOINT,
     model_name: str = DEFAULT_QWEN_MODEL,
-    timeout_seconds: int = 120,
+    timeout_seconds: int = REQUEST_TIMEOUT_SECONDS,
     think: bool = False,
     allow_remote: bool = False,
 ) -> LLMExtractionPayload:
     """Send a single message + short parent context to a local OpenAI-compatible LLM."""
-    if not allow_remote and not is_local_or_lan_url(endpoint):
-        raise ValueError(
-            f"Refusing non-local LLM endpoint {endpoint!r} under £0 external spend policy. "
-            "Use a localhost/LAN Ollama or vLLM server, or pass --allow-remote only with explicit approval."
-        )
+    _check_spend_guardrail(endpoint, resolve_model_name(model_name), allow_remote=allow_remote)
 
     body = build_llm_request_body(message_text, context_text, model_name=model_name, think=think)
 
@@ -424,6 +487,12 @@ def get_candidate_messages(
     return int(total_candidates), int(already_cached), [(r[0], r[1], r[2]) for r in pending]
 
 
+def _format_status_line(done: int, total: int, failed: int, elapsed_seconds: float) -> str:
+    per_msg = elapsed_seconds / done
+    eta_min = (total - done) * per_msg / 60.0
+    return f"    ... {done:,}/{total:,} done, {failed:,} failed, {per_msg:.1f}s/msg, ~{eta_min:,.0f} min left"
+
+
 def run_local_llm_extraction(
     subreddit: str,
     settings: Settings,
@@ -435,14 +504,21 @@ def run_local_llm_extraction(
     dry_run: bool = False,
     think: bool = False,
     allow_remote: bool = False,
+    dot_every: int = DEFAULT_DOT_EVERY,
+    workers: int = DEFAULT_WORKERS,
 ) -> LLMRunSummary:
-    """Run resumable local LLM extraction over pre-filtered candidate messages."""
+    """Run resumable local LLM extraction over pre-filtered candidate messages.
+
+    Prints one keepalive dot per `dot_every` messages attempted (including
+    failures), and a status line every `DOTS_PER_STATUS_LINE` dots. 0 disables both.
+
+    `workers` requests run at once. The first message always runs alone so the
+    model loads before the others start, and only this thread touches DuckDB.
+    """
     sub_clean = subreddit.strip().lower().removeprefix("r/")
     resolved_model = resolve_model_name(model_name)
-    if not dry_run and not allow_remote and not is_local_or_lan_url(endpoint):
-        raise ValueError(
-            f"Refusing non-local endpoint {endpoint!r}. Local/LAN endpoints only under £0 spend policy."
-        )
+    if not dry_run:
+        _check_spend_guardrail(endpoint, resolved_model, allow_remote=allow_remote)
 
     total_candidates, already_cached, pending = get_candidate_messages(
         sub_clean,
@@ -465,18 +541,36 @@ def run_local_llm_extraction(
     started = time.monotonic()
     processed = 0
     failed = 0
+
+    def extract(row: tuple[str, str, str], timeout_seconds: int) -> tuple[str, LLMExtractionPayload | None]:
+        msg_id, text, context_text = row
+        try:
+            return msg_id, call_local_llm(
+                text,
+                context_text,
+                endpoint=endpoint,
+                model_name=resolved_model,
+                timeout_seconds=timeout_seconds,
+                think=think,
+                allow_remote=allow_remote,
+            )
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValidationError, KeyError):
+            return msg_id, None
+
+    def results() -> Iterator[tuple[str, LLMExtractionPayload | None]]:
+        if pending:
+            yield extract(pending[0], FIRST_REQUEST_TIMEOUT_SECONDS)
+        futures = [pool.submit(extract, row, REQUEST_TIMEOUT_SECONDS) for row in pending[1:]]
+        for future in as_completed(futures):
+            yield future.result()
+
     conn = connect_db(settings)
+    pool = ThreadPoolExecutor(max_workers=workers)
     try:
-        for msg_id, text, context_text in pending:
-            try:
-                payload = call_local_llm(
-                    text,
-                    context_text,
-                    endpoint=endpoint,
-                    model_name=resolved_model,
-                    think=think,
-                    allow_remote=allow_remote,
-                )
+        for attempted, (msg_id, payload) in enumerate(results(), 1):
+            if payload is None:
+                failed += 1
+            else:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO llm_extractions
@@ -486,9 +580,17 @@ def run_local_llm_extraction(
                     [msg_id, sub_clean, resolved_model, payload.model_dump_json(), int(time.time())],
                 )
                 processed += 1
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValidationError, KeyError):
-                failed += 1
+
+            if dot_every > 0 and attempted % dot_every == 0:
+                _emit_progress_dots(1)
+                if attempted % (dot_every * DOTS_PER_STATUS_LINE) == 0:
+                    _flush_dots_newline()
+                    elapsed = time.monotonic() - started
+                    print(_format_status_line(attempted, len(pending), failed, elapsed), flush=True)
     finally:
+        # On Ctrl+C, drop queued messages and wait only for those already being processed
+        pool.shutdown(wait=True, cancel_futures=True)
+        _flush_dots_newline()
         conn.close()
 
     return LLMRunSummary(
