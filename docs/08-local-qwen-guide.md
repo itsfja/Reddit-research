@@ -89,6 +89,14 @@ reddit-research apply-llm --subreddit biohacking --model magnitude-qwen4-35b-a3b
 ```
 For another model, pass its exact ID from `http://127.0.0.1:10100/inference/v1/models` to `--model`, and use the same ID with `apply-llm`. Results are cached per model, so Magnitude runs do not reuse Ollama results.
 
+If you ran `apply-llm` before side effects were linked to products, run it again with the same `--model`. It reuses the cached results, so nothing is sent to the model.
+
+### After editing the dictionaries
+
+Run `extract` and then `apply-llm` again, in that order (`extract` rebuilds the tables that `apply-llm` updates). The LLM's saved answers are matched against the new words without rerunning the model.
+
+Put a word under `llm_aliases` instead of `aliases` when it is too ambiguous to search for in ordinary posts, such as "test" or "burning". It is then used only on the LLM's answers, and only when it is the whole phrase. Products that only the LLM recognised are added to `product_mentions` with `match_source = 'llm'`.
+
 ### Sending Several Messages at Once
 `--workers N` sends N messages to the engine at a time. Magnitude defaults to 4 and Ollama to 1 (not benchmarked). Measured with Qwen4 35B-A3B on Magnitude (RX 9070 XT, the same 100 messages):
 

@@ -95,8 +95,11 @@ CREATE TABLE IF NOT EXISTS symptom_mentions (
     polarity VARCHAR NOT NULL,
     negated BOOLEAN NOT NULL,
     matched_alias VARCHAR NOT NULL,
-    experience_type VARCHAR NOT NULL
+    experience_type VARCHAR NOT NULL,
+    compound VARCHAR  -- product blamed/credited by Stage B; NULL = not linked to a product (Stage-A rules)
 );
+-- Upgrade databases created before `compound` existed
+ALTER TABLE symptom_mentions ADD COLUMN IF NOT EXISTS compound VARCHAR;
 
 CREATE TABLE IF NOT EXISTS llm_extractions (
     message_id VARCHAR NOT NULL,

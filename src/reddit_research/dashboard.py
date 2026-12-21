@@ -207,6 +207,7 @@ def collect_dashboard_payload(
                     "users": s.users_both,
                     "single_agent": s.single_agent_users,
                     "ror": round(s.ror, 2),
+                    "raw_ror": round(s.raw_ror, 2),
                     "ci_low": round(s.ci_low, 2),
                     "ci_high": round(s.ci_high, 2),
                     "p_value": round(s.p_value, 4),
@@ -231,6 +232,7 @@ def collect_dashboard_payload(
                     WHERE pm.subreddit = ?
                       AND pm.author_hash != 'DELETED'
                       AND pm.stack_size <= ?
+                      AND (sm.compound IS NULL OR sm.compound = pm.compound)
                       AND sm.polarity = 'benefit'
                       AND sm.negated = FALSE
                     GROUP BY pm.compound, sm.symptom
@@ -619,7 +621,7 @@ function renderMain() {
         </div>
         <div class="scroll-x">
           <table>
-            <thead><tr><th>Product</th><th>Side Effect</th><th class="num">Unique Users</th><th class="num">Single-Agent</th><th class="num">ROR</th><th>95% CI</th><th class="num">FDR q</th><th>Flags</th></tr></thead>
+            <thead><tr><th>Product</th><th>Side Effect</th><th class="num">Unique Users</th><th class="num">Single-Agent</th><th class="num">ROR</th><th>95% CI</th><th class="num">Raw ROR</th><th class="num">FDR q</th><th>Flags</th></tr></thead>
             <tbody>
               ${filtered.map(s => `<tr class="clickable" onclick="selectCompound('${esc(s.compound)}')">
                 <td><code><strong>${esc(s.compound)}</strong></code></td>
@@ -628,13 +630,14 @@ function renderMain() {
                 <td class="num">${s.single_agent}</td>
                 <td class="num"><strong style="color:${s.significant_fdr ? 'var(--red)' : (s.significant_ci ? 'var(--amber)' : 'var(--muted)')}">${s.ror}</strong></td>
                 <td>${s.ci_low} – ${s.ci_high}</td>
+                <td class="num">${s.raw_ror}</td>
                 <td class="num">${s.fdr_q}</td>
                 <td>${signalFlags(s)}</td>
               </tr>`).join("")}
             </tbody>
           </table>
         </div>
-        <div class="note">Consistent user-level 2×2 table over all non-deleted corpus users with Haldane–Anscombe (+0.5), two-sided Fisher's exact p-values, and Benjamini–Hochberg FDR correction across all tested pairs. Rows with CI lower bound ≤ 1.0 are flagged as not significant. Run Local Qwen Stage B for causal separation of confounding by indication.</div>
+        <div class="note">User-level 2×2 table over all non-deleted corpus users, split into bands of users with similar message counts so frequent posters do not create false links. ROR is the pooled Mantel–Haenszel estimate (Raw ROR is without the split), with two-sided stratified exact p-values and Benjamini–Hochberg FDR correction across all tested pairs. Rows with CI lower bound ≤ 1.0 are flagged as not significant. Run Local Qwen Stage B for causal separation of confounding by indication.</div>
       </div>
     `;
   } else if (activeTab === "stacks") {

@@ -21,6 +21,7 @@ DEFAULT_MIN_USERS = 5
 SMALL_N_THRESHOLD = 10
 SMALL_CELL_THRESHOLD = 5
 WIDE_CI_RATIO = 10.0
+NEGLIGIBLE_PROBABILITY = 1e-20
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class RORSignal:
     ci_low: float
     ci_high: float
     single_agent_users: int
+    raw_ror: float = 1.0
     p_value: float = 1.0
     fdr_q: float = 1.0
     small_cell: bool = False
@@ -142,6 +144,91 @@ def fisher_exact_two_sided(a: int, b: int, c: int, d: int) -> float:
         if lp <= cutoff:
             p_sum += math.exp(lp)
     return min(1.0, p_sum)
+
+
+Table = tuple[int, int, int, int]
+
+
+def activity_band(messages: int) -> int:
+    """Group users by posting volume in doubling bands: 1, 2-3, 4-7, 8-15, ... messages."""
+    return max(1, messages).bit_length()
+
+
+def _informative(tables: list[Table]) -> list[Table]:
+    """Keep the tables that can say something: both users and non-users, with and without the symptom."""
+    return [(a, b, c, d) for a, b, c, d in tables if a + b and c + d and a + c and b + d]
+
+
+def compute_stratified_ror(tables: list[Table], *, correction: float = 0.5) -> tuple[float, float, float]:
+    """Pool 2x2 tables into one Mantel-Haenszel ROR with a Robins-Breslow-Greenland 95% CI.
+
+    Each table compares only users within one posting-activity band. The continuity correction is
+    shared across the informative tables, so a single table gives exactly `compute_ror`.
+    """
+    # With no informative table, the corrected non-empty ones still give a finite, very wide interval
+    used = _informative(tables) or [t for t in tables if sum(t)]
+    if not used:
+        return compute_ror(0, 0, 0, 0, correction=correction)
+    k = correction / len(used)
+    r_sum = s_sum = pr = ps_qr = qs = 0.0
+    for table in used:
+        a, b, c, d = (cell + k for cell in table)
+        n = a + b + c + d
+        r, s = a * d / n, b * c / n
+        p, q = (a + d) / n, (b + c) / n
+        r_sum += r
+        s_sum += s
+        pr += p * r
+        ps_qr += p * s + q * r
+        qs += q * s
+    ror = r_sum / s_sum
+    se = math.sqrt(pr / (2 * r_sum**2) + ps_qr / (2 * r_sum * s_sum) + qs / (2 * s_sum**2))
+    return ror, ror * math.exp(-1.96 * se), ror * math.exp(1.96 * se)
+
+
+def _hypergeometric_pmf(a: int, b: int, c: int, d: int) -> tuple[int, list[float]]:
+    """Distribution of `a` given the table's margins, as (first value, probabilities), without negligible tails."""
+    r1, r2, c1 = a + b, c + d, a + c
+    n = r1 + r2
+    k_min, k_max = max(0, c1 - r2), min(r1, c1)
+    mode = min(k_max, max(k_min, (r1 + 1) * (c1 + 1) // (n + 2)))
+    upper, lower = [1.0], []
+    k = mode
+    while k < k_max and upper[-1] > NEGLIGIBLE_PROBABILITY:
+        upper.append(upper[-1] * (r1 - k) * (c1 - k) / ((k + 1) * (r2 - c1 + k + 1)))
+        k += 1
+    k, weight = mode, 1.0
+    while k > k_min and weight > NEGLIGIBLE_PROBABILITY:
+        weight *= k * (r2 - c1 + k) / ((r1 - k + 1) * (c1 - k + 1))
+        lower.append(weight)
+        k -= 1
+    weights = lower[::-1] + upper
+    total = sum(weights)
+    return k, [w / total for w in weights]
+
+
+def stratified_exact_two_sided(tables: list[Table]) -> float:
+    """Two-sided exact p-value for no association within any table (Fisher's test when there is one table).
+
+    Results are floored at 1e-16, below which floating-point sums carry no information.
+    """
+    used = _informative(tables)
+    if not used:
+        return 1.0
+    start, pmf = 0, [1.0]
+    for table in used:
+        first, probs = _hypergeometric_pmf(*table)
+        start += first
+        combined = [0.0] * (len(pmf) + len(probs) - 1)
+        for i, x in enumerate(pmf):
+            for j, y in enumerate(probs, i):
+                combined[j] += x * y
+        keep = [i for i, x in enumerate(combined) if x > NEGLIGIBLE_PROBABILITY]
+        start += keep[0]
+        pmf = combined[keep[0] : keep[-1] + 1]
+    observed = sum(t[0] for t in used) - start
+    cutoff = pmf[observed] * (1 + 1e-9) if 0 <= observed < len(pmf) else 0.0
+    return min(1.0, max(1e-16, sum(x for x in pmf if x <= cutoff)))
 
 
 def benjamini_hochberg(p_values: list[float]) -> list[float]:
@@ -418,24 +505,30 @@ def _compute_ror_signals(
     - Universe ``N`` = all distinct non-DELETED authors in ``messages_with_context``.
     - Exposed ``U_x`` = distinct authors mentioning compound ``x`` (with ``stack_size <= max_stack_size``).
     - Symptom ``U_y`` = distinct authors mentioning non-negated side effect ``y`` in ANY message.
-    - Cells: ``a = |U_x & U_y|``, ``b = |U_x - U_y|``, ``c = |U_y - U_x|``, ``d = N - a - b - c``.
-    - Computes Haldane-Anscombe (+0.5) ROR + 95% CI, exact two-sided Fisher p-value,
-      and Benjamini-Hochberg FDR q-value across ALL tested pairs.
+    - ``U_xy`` = authors in ``U_y`` whose ``y`` is linked to ``x`` by Stage B, or not linked to any product (Stage A).
+    - Cells: ``a = |U_x & U_xy|``, ``b = |U_x| - a``, ``c = |U_y - U_x|``, ``d = N - a - b - c``.
+      A user of ``x`` who blames ``y`` only on another product therefore counts once, in ``b``.
+    - Frequent posters mention more products AND more symptoms, which alone makes every pair look
+      linked. The 2x2 table is therefore split by posting activity (`activity_band`) and pooled:
+      Mantel-Haenszel ROR + 95% CI, stratified exact p-value, and Benjamini-Hochberg FDR q-value
+      across ALL tested pairs. ``raw_ror`` is the unsplit ROR; the cells are totals over all bands.
     """
     exp_pm_sql = "AND pm.experience_type = 'first_hand'" if first_hand_only else ""
     exp_sm_sql = "AND sm.experience_type = 'first_hand'" if first_hand_only else ""
     stack_filter_sql = f"AND pm.stack_size <= {int(max_stack_size)}"
 
-    corpus_users = int(
-        conn.execute(
+    band_by_user: dict[str, int] = {
+        u: activity_band(int(cnt))
+        for u, cnt in conn.execute(
             """
-            SELECT count(DISTINCT author_hash)
+            SELECT author_hash, count(*)
             FROM messages_with_context
             WHERE subreddit = ? AND author_hash != 'DELETED'
+            GROUP BY author_hash
             """,
             [sub_clean],
-        ).fetchone()[0]
-    )
+        ).fetchall()
+    }
 
     user_product_rows = conn.execute(
         f"""
@@ -451,7 +544,7 @@ def _compute_ror_signals(
 
     user_symptom_rows = conn.execute(
         f"""
-        SELECT DISTINCT sm.author_hash, sm.symptom
+        SELECT DISTINCT sm.author_hash, sm.symptom, sm.compound
         FROM symptom_mentions sm
         WHERE sm.subreddit = ?
           AND sm.author_hash != 'DELETED'
@@ -474,6 +567,7 @@ def _compute_ror_signals(
         WHERE pm.subreddit = ?
           AND pm.author_hash != 'DELETED'
           AND pm.stack_size = 1
+          AND (sm.compound IS NULL OR sm.compound = pm.compound)
           AND sm.polarity = 'side_effect'
           AND sm.negated = FALSE
           {exp_pm_sql}
@@ -493,32 +587,52 @@ def _compute_ror_signals(
         all_exposed_users.add(u)
 
     users_by_symptom: dict[str, set[str]] = {}
-    for u, sym in user_symptom_rows:
+    # Keyed by (symptom, compound); compound is None when the symptom is not linked to a product
+    users_by_symptom_link: dict[tuple[str, str | None], set[str]] = {}
+    for u, sym, linked_comp in user_symptom_rows:
         users_by_symptom.setdefault(sym, set()).add(u)
+        users_by_symptom_link.setdefault((sym, linked_comp), set()).add(u)
 
-    universe_n = max(corpus_users, len(all_exposed_users))
-    raw_entries: list[tuple[str, str, int, int, int, int, float, float, float, float, int]] = []
+    for u in all_exposed_users.union(*users_by_symptom.values()):
+        band_by_user.setdefault(u, activity_band(1))
+    band_sizes = Counter(band_by_user.values())
+
+    def per_band(users: set[str]) -> Counter[int]:
+        return Counter(band_by_user[u] for u in users)
+
+    symptom_bands = {sym: per_band(users) for sym, users in users_by_symptom.items()}
+    raw_entries: list[tuple[str, str, Table, float, float, float, float, float, int]] = []
     p_values: list[float] = []
 
     for comp, comp_users in users_by_compound.items():
+        comp_bands = per_band(comp_users)
         for sym, sym_users in users_by_symptom.items():
-            both_users = comp_users & sym_users
-            a = len(both_users)
-            if a < min_signal_users:
+            attributable_users = users_by_symptom_link.get((sym, None), set()) | users_by_symptom_link.get(
+                (sym, comp), set()
+            )
+            both = comp_users & attributable_users
+            if len(both) < min_signal_users:
                 continue
-            b = len(comp_users) - a
-            c = len(sym_users) - a
-            d = max(0, universe_n - (a + b + c))
-            ror, ci_low, ci_high = compute_ror(a, b, c, d)
-            p_val = fisher_exact_two_sided(a, b, c, d)
+            both_bands = per_band(both)
+            overlap_bands = per_band(comp_users & sym_users)
+            tables: list[Table] = []
+            for band, size in band_sizes.items():
+                a = both_bands[band]
+                b = comp_bands[band] - a
+                c = symptom_bands[sym][band] - overlap_bands[band]
+                tables.append((a, b, c, size - a - b - c))
+            a, b, c, d = (sum(cells) for cells in zip(*tables))
+            ror, ci_low, ci_high = compute_stratified_ror(tables)
+            p_val = stratified_exact_two_sided(tables)
+            raw_ror = compute_ror(a, b, c, d)[0]
             single_agent = single_agent_map.get((comp, sym), 0)
-            raw_entries.append((comp, sym, a, b, c, d, ror, ci_low, ci_high, p_val, single_agent))
+            raw_entries.append((comp, sym, (a, b, c, d), ror, ci_low, ci_high, raw_ror, p_val, single_agent))
             p_values.append(p_val)
 
     q_values = benjamini_hochberg(p_values)
     signals: list[RORSignal] = []
     for entry, q_val in zip(raw_entries, q_values):
-        comp, sym, a, b, c, d, ror, ci_low, ci_high, p_val, single_agent = entry
+        comp, sym, (a, b, c, d), ror, ci_low, ci_high, raw_ror, p_val, single_agent = entry
         sig_ci = ci_low > 1.0
         signals.append(
             RORSignal(
@@ -532,6 +646,7 @@ def _compute_ror_signals(
                 ci_low=ci_low,
                 ci_high=ci_high,
                 single_agent_users=single_agent,
+                raw_ror=raw_ror,
                 p_value=p_val,
                 fdr_q=q_val,
                 small_cell=min(a, b, c, d) < SMALL_CELL_THRESHOLD,
@@ -704,6 +819,7 @@ def generate_report(
                 ON pm.message_id = sm.message_id AND pm.subreddit = sm.subreddit
             WHERE pm.subreddit = ?
               AND pm.author_hash != 'DELETED'
+              AND (sm.compound IS NULL OR sm.compound = pm.compound)
               AND sm.polarity = 'benefit'
               AND sm.negated = FALSE
               {exp_filter_sql}
@@ -850,20 +966,21 @@ def generate_report(
             "## 9. Side-Effect Signals (User-Deduplicated Reporting Odds Ratio)",
             "",
             f"*Showing `(product, side_effect)` pairs reported by at least **{min_signal_users}** distinct users (excluding negated mentions like \"no nausea\"). "
-            "Uses a consistent **user-level 2×2 table** over all distinct non-deleted corpus users (`N`), with **Haldane–Anscombe (+0.5)** always applied, "
-            "**two-sided Fisher's exact p-values**, and **Benjamini–Hochberg FDR (`q`)** across all tested pairs. "
+            "Uses a consistent **user-level 2×2 table** over all distinct non-deleted corpus users (`N`), split into bands of users with similar message counts so that frequent posters, who mention more of everything, do not create false links. "
+            "`ROR` is the pooled **Mantel–Haenszel** estimate across bands (`Raw ROR` is the same figure without the split), with **two-sided stratified exact p-values** and **Benjamini–Hochberg FDR (`q`)** across all tested pairs. "
             "Rows with `ci_low ≤ 1.0` are **not statistically significant** even when ROR > 2.0. "
+            "Side effects read by the local LLM count only towards the product they were attributed to; rule-extracted ones count towards every product the user mentioned. "
             "`Single-Agent Users` counts same-message `stack_size = 1` co-occurrences as a stack-confounding check.*",
             "",
         ]
     )
     if signals:
-        lines.append("| Product | Side Effect | Unique Users | Single-Agent Users | ROR | 95% CI | Fisher p | FDR q | Flags |")
-        lines.append("|---|---|---:|---:|---:|---|---:|---:|---|")
+        lines.append("| Product | Side Effect | Unique Users | Single-Agent Users | ROR | 95% CI | Raw ROR | Exact p | FDR q | Flags |")
+        lines.append("|---|---|---:|---:|---:|---|---:|---:|---:|---|")
         for sig in signals[:30]:
             lines.append(
                 f"| `{sig.compound}` | `{sig.symptom}` | {sig.users_both} | {sig.single_agent_users} | "
-                f"**{sig.ror:.2f}** | {sig.ci_low:.2f} – {sig.ci_high:.2f} | {sig.p_value:.4g} | {sig.fdr_q:.4g} | {_format_ror_flags(sig)} |"
+                f"**{sig.ror:.2f}** | {sig.ci_low:.2f} – {sig.ci_high:.2f} | {sig.raw_ror:.2f} | {sig.p_value:.4g} | {sig.fdr_q:.4g} | {_format_ror_flags(sig)} |"
             )
     else:
         lines.append(f"_No side-effect pairs met the minimum threshold of {min_signal_users} distinct users in this sample._")
@@ -1103,6 +1220,7 @@ def generate_comparison_report(
         lines.append("_No shared compounds met the minimum dosage user threshold across both subreddits._")
 
     lines.extend(["", "## 5. Strongest Side-Effect Signals per Subreddit (Top ROR)", ""])
+    lines.extend(["*`ROR` compares users with similar message counts, so frequent posters do not create false links.*", ""])
     for s in subs:
         prov = provenance_by_sub[s]
         prov_tag = (

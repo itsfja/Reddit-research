@@ -16,6 +16,7 @@ build/
 # Raw and processed Reddit data (keep local; never commit raw user posts to GitHub)
 data/raw/
 data/db/
+data/gold/
 *.duckdb
 *.duckdb.wal
 *.jsonl

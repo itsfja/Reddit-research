@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from .extract_llm import (
 )
 from .extract_rules import run_extraction
 from .fetch import fetch_subreddit
+from .gold import draw_gold_sample, score_gold_answers, write_scoring_page
 from .store import load_jsonl_into_db
 
 
@@ -200,6 +202,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--model", default=DEFAULT_QWEN_MODEL)
 
     # analyze
+    p_gs = sub.add_parser("gold-sample", help="Write an offline page for hand-scoring a sample of LLM extractions.")
+    p_gs.add_argument("--subreddit", default="biohacking")
+    p_gs.add_argument("--model", required=True, help="Same --model you would pass to apply-llm")
+    p_gs.add_argument("--size", type=int, default=200)
+    p_gs.add_argument("--seed", type=int, default=1, help="Change to draw a different sample")
+
+    p_gr = sub.add_parser("gold-score", help="Report accuracy from the answers exported by the scoring page.")
+    p_gr.add_argument("answers", type=Path)
+
     p_ana = sub.add_parser("analyze", help="Generate an anonymised Markdown analytics report.")
     p_ana.add_argument("--subreddit", default="biohacking")
     p_ana.add_argument("--out", type=Path, default=None, help="Output Markdown report path")
@@ -368,6 +379,19 @@ def main(argv: list[str] | None = None) -> int:
             f"Applied r/{res.subreddit} ({res.model_name}): read {res.extractions_read} LLM records -> "
             f"wrote {res.dose_events_written} dose events and {res.symptom_mentions_written} symptom/benefit mentions."
         )
+        return 0
+
+    if args.command == "gold-sample":
+        sample = draw_gold_sample(args.subreddit, settings, model_name=args.model, size=args.size, seed=args.seed)
+        if not sample["items"]:
+            print("No LLM extractions found for that subreddit and model.")
+            return 1
+        out = write_scoring_page(sample, settings.data_dir / "gold")
+        print(f"[+] {len(sample['items'])} messages to score. Open in your browser: {out}")
+        return 0
+
+    if args.command == "gold-score":
+        print(score_gold_answers(json.loads(args.answers.read_text(encoding="utf-8"))))
         return 0
 
     if args.command == "analyze":
