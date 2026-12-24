@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .analyze import (
+    ACCURACY_NOTE,
     DEFAULT_MIN_USERS,
     SMALL_N_THRESHOLD,
     _compute_dosage_tables,
@@ -23,6 +24,7 @@ from .analyze import (
     _fmt_ts,
     _external_api_cost,
     _get_extraction_provenance,
+    _top_groups,
 )
 from .config import Settings
 from .store import connect_db
@@ -37,7 +39,14 @@ def collect_dashboard_payload(
     max_stack_size: int = 4,
     all_experiences: bool = False,
 ) -> dict[str, Any]:
-    """Build a JSON-serialisable dictionary of anonymised aggregates for the HTML explorer."""
+    """Build a JSON-serialisable dictionary of anonymised aggregates for the HTML explorer.
+
+    Groups of fewer than `min_signal_users` people are left out, or set to None where the page shows "<5".
+    """
+
+    def hide_small(count: int) -> int | None:
+        return None if 0 < count < min_signal_users else int(count)
+
     subs = [s.strip().lower().removeprefix("r/") for s in subreddits]
     conn = connect_db(settings)
     data_by_sub: dict[str, Any] = {}
@@ -72,6 +81,7 @@ def collect_dashboard_payload(
                     """,
                     [sub],
                 ).fetchall()
+                if u >= min_signal_users
             ]
 
             products = [
@@ -80,7 +90,7 @@ def collect_dashboard_payload(
                     "category": cat,
                     "unique_users": int(u),
                     "mentions": int(m),
-                    "first_hand": int(fh),
+                    "first_hand": hide_small(fh),
                     "direct_pct": int(round(100 * d / m)) if m else 0,
                 }
                 for comp, cat, u, m, fh, d in conn.execute(
@@ -98,6 +108,7 @@ def collect_dashboard_payload(
                     """,
                     [sub],
                 ).fetchall()
+                if u >= min_signal_users
             ]
 
             stacks = [
@@ -121,6 +132,7 @@ def collect_dashboard_payload(
                     """,
                     [sub],
                 ).fetchall()
+                if u >= min_signal_users
             ]
 
             # Regimens (routes & schedules per compound, single-agent messages)
@@ -144,12 +156,12 @@ def collect_dashboard_payload(
             for comp in set(routes_map) | set(timings_map):
                 regimens[comp] = {
                     "routes": [
-                        {"name": k, "users": len(v)}
-                        for k, v in sorted(routes_map.get(comp, {}).items(), key=lambda kv: -len(kv[1]))[:5]
+                        {"name": k, "users": n}
+                        for k, n in _top_groups(routes_map.get(comp, {}), min_signal_users, 5)
                     ],
                     "schedules": [
-                        {"name": k, "users": len(v)}
-                        for k, v in sorted(timings_map.get(comp, {}).items(), key=lambda kv: -len(kv[1]))[:6]
+                        {"name": k, "users": n}
+                        for k, n in _top_groups(timings_map.get(comp, {}), min_signal_users, 6)
                     ],
                 }
 
@@ -210,7 +222,7 @@ def collect_dashboard_payload(
                     "compound": s.compound,
                     "symptom": s.symptom,
                     "users": s.users_both,
-                    "single_agent": s.single_agent_users,
+                    "single_agent": hide_small(s.single_agent_users),
                     "ror": round(s.ror, 2),
                     "raw_ror": round(s.raw_ror, 2),
                     "ci_low": round(s.ci_low, 2),
@@ -246,6 +258,7 @@ def collect_dashboard_payload(
                     """,
                     [sub, max_stack_size],
                 ).fetchall()
+                if u >= min_signal_users
             ]
 
             total_doses = conn.execute(
@@ -282,6 +295,8 @@ def collect_dashboard_payload(
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "subreddits": subs,
         "external_cost": external_cost,
+        "accuracy_note": ACCURACY_NOTE,
+        "min_group": min_signal_users,
         "signal_filter": _side_effect_filter_label(not all_experiences),
         "data": data_by_sub,
     }
@@ -363,6 +378,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="pill-row" id="subSwitcher"></div>
   </header>
+  <p class="note" id="accuracyNote"></p>
 
   <div class="grid-kpi" id="kpiRow"></div>
 
@@ -391,6 +407,8 @@ let singleAgentOnly = false;
 function esc(s) {
   return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
+// Counts covering fewer than PAYLOAD.min_group people arrive as null
+function people(n) { return n == null ? `&lt;${PAYLOAD.min_group}` : n.toLocaleString(); }
 function verdictBadge(v) {
   if (v.includes("Tight") || v.includes("Stable") || v.includes("Converging")) return `<span class="badge b-green">${esc(v)}</span>`;
   if (v.includes("Banded") || v.includes("Fluctuating")) return `<span class="badge b-amber">${esc(v)}</span>`;
@@ -413,7 +431,9 @@ function renderHeader() {
     ? `Mixed rule/LLM (symptom: ${prov.symptom_rule} rule, ${prov.symptom_llm} LLM)`
     : `Stage-A rules only`;
   document.getElementById("metaLine").textContent =
-    `Generated ${PAYLOAD.generated_utc} · Window: ${cur.overview.date_range} · Source: ${provLabel} · External Cost: ${PAYLOAD.external_cost} · 100% Anonymised Aggregates`;
+    `Generated ${PAYLOAD.generated_utc} · Window: ${cur.overview.date_range} · Source: ${provLabel} · External Cost: ${PAYLOAD.external_cost} · Aggregates only`;
+  document.getElementById("accuracyNote").textContent =
+    `Accuracy: ${PAYLOAD.accuracy_note} Figures covering fewer than ${PAYLOAD.min_group} people are left out or shown as <${PAYLOAD.min_group}.`;
   const sw = document.getElementById("subSwitcher");
   sw.innerHTML = PAYLOAD.subreddits.map(s =>
     `<button class="btn ${s === activeSub ? 'active' : ''}" onclick="setSub('${esc(s)}')">r/${esc(s)}</button>`
@@ -467,7 +487,7 @@ function renderProductDetail() {
         <div>
           <span class="badge b-blue">${esc(prod ? prod.category : 'compound')}</span>
           <strong style="font-size:18px;margin-left:8px">${esc(selectedCompound)}</strong>
-          <span class="note" style="margin-left:8px">in r/${esc(activeSub)} · ${prod ? prod.unique_users : 0} unique users · ${prod ? prod.first_hand : 0} first-hand</span>
+          <span class="note" style="margin-left:8px">in r/${esc(activeSub)} · ${prod ? people(prod.unique_users) + " unique users · " + people(prod.first_hand) + " first-hand" : "not among the products listed"}</span>
         </div>
         <button class="btn" onclick="clearSelection()">Close Detail ✕</button>
       </div>
@@ -489,7 +509,7 @@ function renderProductDetail() {
         <div>
           <h3 style="margin:0 0 8px;font-size:14px">Side-Effect Signals, Benefits &amp; Common Stacks</h3>
           ${sigs.length ? `<table><thead><tr><th>Side Effect</th><th class="num">Users</th><th class="num">Single</th><th class="num">ROR</th></tr></thead><tbody>
-            ${sigs.map(s => `<tr><td><code>${esc(s.symptom)}</code></td><td class="num">${s.users}</td><td class="num">${s.single_agent}</td><td class="num"><strong>${s.ror}</strong></td></tr>`).join("")}
+            ${sigs.map(s => `<tr><td><code>${esc(s.symptom)}</code></td><td class="num">${s.users}</td><td class="num">${people(s.single_agent)}</td><td class="num"><strong>${s.ror}</strong></td></tr>`).join("")}
           </tbody></table>` : `<div class="note">No side-effect signals above threshold.</div>`}
           <div style="margin-top:10px">
             <strong>Perceived Benefits:</strong> ${bens.length ? bens.map(b => `<span class="badge b-green">${esc(b.benefit)} (${b.users})</span>`).join(" ") : '<span class="note">—</span>'}
@@ -547,7 +567,7 @@ function renderMain() {
                     <td><code><strong>${esc(p.compound)}</strong></code></td>
                     <td><span class="badge b-blue">${esc(p.category)}</span></td>
                     <td class="num">${p.unique_users}</td>
-                    <td class="num">${p.first_hand}</td>
+                    <td class="num">${people(p.first_hand)}</td>
                     <td class="num">${p.direct_pct}%</td>
                   </tr>`).join("")}
               </tbody>
@@ -613,7 +633,7 @@ function renderMain() {
     `;
   } else if (activeTab === "signals") {
     const filtered = cur.signals.filter(s =>
-      (!singleAgentOnly || s.single_agent >= 2) &&
+      (!singleAgentOnly || s.single_agent >= PAYLOAD.min_group) &&
       (!searchQuery || s.compound.includes(searchQuery.toLowerCase()) || s.symptom.includes(searchQuery.toLowerCase()))
     );
     el.innerHTML = `
@@ -623,7 +643,7 @@ function renderMain() {
           <input type="search" placeholder="Filter product or symptom…" value="${esc(searchQuery)}" oninput="onSearch(this.value)" />
           <label style="font-size:13px;display:flex;align-items:center;gap:6px;cursor:pointer">
             <input type="checkbox" ${singleAgentOnly ? 'checked' : ''} onchange="onSingleOnly(this.checked)" />
-            Require ≥ 2 single-agent users (reduces stack confounding)
+            Require ≥ ${PAYLOAD.min_group} single-agent users (reduces stack confounding)
           </label>
         </div>
         <div class="scroll-x">
@@ -634,7 +654,7 @@ function renderMain() {
                 <td><code><strong>${esc(s.compound)}</strong></code></td>
                 <td><code>${esc(s.symptom)}</code></td>
                 <td class="num">${s.users}</td>
-                <td class="num">${s.single_agent}</td>
+                <td class="num">${people(s.single_agent)}</td>
                 <td class="num"><strong style="color:${s.significant_fdr ? 'var(--red)' : (s.significant_ci ? 'var(--amber)' : 'var(--muted)')}">${s.ror}</strong></td>
                 <td>${s.ci_low} – ${s.ci_high}</td>
                 <td class="num">${s.raw_ror}</td>
@@ -709,7 +729,7 @@ function renderMain() {
                 <td><code>${esc(cat)}</code></td>
                 ${subs.map(s => {
                   const found = PAYLOAD.data[s].categories.find(x => x.category === cat);
-                  return `<td class="num">${found ? found.unique_users.toLocaleString() : 0}</td>`;
+                  return `<td class="num">${people(found ? found.unique_users : null)}</td>`;
                 }).join("")}
               </tr>`).join("")}
             </tbody>

@@ -1127,6 +1127,70 @@ def test_side_effects_count_first_hand_reports_by_default(tmp_path: Path) -> Non
         assert build_parser().parse_args([command, "--all-experiences"]).all_experiences is True
 
 
+def test_reports_hide_groups_of_fewer_than_five_people(tmp_path: Path) -> None:
+    from reddit_research.analyze import ACCURACY_NOTE
+    from reddit_research.dashboard import collect_dashboard_payload
+    from reddit_research.store import connect_db
+
+    settings = _stack_test_settings(tmp_path)
+    conn = connect_db(settings)
+    day = 86_400
+
+    def add(i: int, compound: str, category: str, route: str, stack: int, symptom: str, polarity: str, ts: int) -> None:
+        ids = [f"p{i}", f"u{i}", ts]
+        conn.execute("INSERT INTO posts VALUES (?, 'biohacking', ?, ?, 't', 't', 1, 0)", ids)
+        conn.execute(
+            "INSERT INTO product_mentions VALUES (?, 'post', 'biohacking', ?, ?, ?, ?, 'capsule', ?, 'direct', 'first_hand', '[]', '[]', ?, ?)",
+            [*ids, compound, category, compound, f'["{route}"]', stack],
+        )
+        conn.execute("INSERT INTO dose_events VALUES (?, 'biohacking', ?, ?, ?, 100, 'mg', '100mg', 'rule', 'first_hand')", [*ids, compound])
+        conn.execute(
+            "INSERT INTO symptom_mentions VALUES (?, 'post', 'biohacking', ?, ?, ?, ?, FALSE, ?, 'first_hand', ?)",
+            [*ids, symptom, polarity, symptom, compound],
+        )
+
+    start = 1_760_000_000
+    # Magnesium: 9 people, of whom 3 took it alone by a rare route and 4 posted in a later week
+    for i in range(9):
+        alone = i < 3
+        add(i, "magnesium", "mineral", "topical" if alone else "oral", 1 if alone else 2, "nausea_vomiting", "side_effect", start + (30 * day if i < 4 else 0))
+    # Taurine: only 4 people
+    for i in range(20, 24):
+        add(i, "taurine", "amino_acid", "oral", 1, "better_sleep", "benefit", start)
+    conn.close()
+
+    report = generate_report("biohacking", settings).read_text(encoding="utf-8")
+    compare = generate_comparison_report(["biohacking"], settings).read_text(encoding="utf-8")
+    payload = collect_dashboard_payload(["biohacking"], settings)
+    data = payload["data"]["biohacking"]
+
+    assert "`magnesium`" in report and "| `magnesium` | `nausea_vomiting` | 9 | <5 |" in report
+    assert "taurine" not in report and "topical" not in report
+    assert "| `amino_acid` | <5 |" in compare and "`taurine` (<5)" in compare
+    assert data["signals"][0]["users"] == 9 and data["signals"][0]["single_agent"] is None
+    assert [p["compound"] for p in data["products"]] == ["magnesium"]
+    assert data["benefits"] == [] and data["convergence"] == []
+    assert payload["min_group"] == 5
+
+    def people_counts(value, key=""):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                yield from people_counts(v, k)
+        elif isinstance(value, list):
+            for v in value:
+                yield from people_counts(v, key)
+        elif key in ("users", "unique_users", "single_agent", "first_hand") and value is not None:
+            yield value
+
+    assert all(n == 0 or n >= 5 for n in people_counts(data))
+    for text in (report, compare):
+        assert ACCURACY_NOTE in text
+    assert payload["accuracy_note"] == ACCURACY_NOTE
+
+    # Asking for smaller groups still works
+    assert "taurine" in generate_report("biohacking", settings, min_signal_users=1).read_text(encoding="utf-8")
+
+
 def test_existing_database_gains_symptom_compound_column_without_losing_rows(tmp_path: Path) -> None:
     from reddit_research.store import connect_db
 

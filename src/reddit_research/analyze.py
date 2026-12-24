@@ -22,6 +22,17 @@ SMALL_N_THRESHOLD = 10
 SMALL_CELL_THRESHOLD = 5
 WIDE_CI_RATIO = 10.0
 NEGLIGIBLE_PROBABILITY = 1e-20
+MIN_BUCKET_USERS = 3
+
+# Shown in every report, so readers who find one on its own know how far to trust it.
+ACCURACY_NOTE = (
+    "Messages were read by software, which makes mistakes. In 74 r/biohacking messages scored by one person "
+    "(December 2026, read by a local Qwen model), 24 of 28 first-hand side effects and 41 of 46 doses were right. "
+    "Other models and subreddits, including r/Biohackers, have not been scored. "
+    "\"It didn't help\" is sometimes recorded as a side effect, so be wary of pairs where people take the product "
+    "for that very problem, such as magnesium and insomnia. "
+    "A link between a product and a side effect does not show that one caused the other."
+)
 
 
 @dataclass(frozen=True)
@@ -406,6 +417,17 @@ def _bucket_label(ts: int, span_days: float) -> str:
     return f"{dt.year}-Q{quarter}"
 
 
+def _fmt_people(count: int, minimum: int) -> str:
+    """Show a count, or only that it is small when it covers fewer people than `minimum`."""
+    return f"<{minimum}" if 0 < count < minimum else f"{count:,}"
+
+
+def _top_groups(groups: dict[str, set[str]], minimum: int, limit: int) -> list[tuple[str, int]]:
+    """Largest groups of users first, leaving out any with fewer than `minimum` people."""
+    sized = [(name, len(users)) for name, users in groups.items() if len(users) >= minimum]
+    return sorted(sized, key=lambda item: -item[1])[:limit]
+
+
 def _fmt_num(val: float) -> str:
     if val >= 100:
         return f"{val:,.0f}"
@@ -426,9 +448,14 @@ def _compute_dosage_tables(
     *,
     first_hand_only: bool,
     min_dose_users: int,
-    min_bucket_users: int = 3,
+    min_bucket_users: int | None = None,
 ) -> tuple[list[DosageConsensus], list[DosageConvergence]]:
-    """Compute overall user-deduplicated dosage consensus & time convergence."""
+    """Compute overall user-deduplicated dosage consensus & time convergence.
+
+    Time buckets need `min_dose_users` people too (never fewer than `MIN_BUCKET_USERS`).
+    """
+    if min_bucket_users is None:
+        min_bucket_users = max(MIN_BUCKET_USERS, min_dose_users)
     exp_sql = "AND experience_type = 'first_hand'" if first_hand_only else ""
     rows = conn.execute(
         f"""
@@ -708,7 +735,8 @@ def generate_report(
 
     Side effects count first-hand reports only unless `all_experiences` is set: in hand-scored
     r/biohacking messages, links from general talk were mostly wrong. `first_hand_only`
-    restricts every other section too.
+    restricts every other section too. Groups of fewer than `min_signal_users` people are left out
+    or shown as "<5", so that no figure describes only one or two people.
     """
     first_hand_signals = first_hand_only or not all_experiences
     sub_clean = subreddit.strip().lower().removeprefix("r/")
@@ -876,6 +904,12 @@ def generate_report(
     finally:
         conn.close()
 
+    category_rows = [r for r in category_rows if r[1] >= min_signal_users]
+    top_products = [r for r in top_products if r[2] >= min_signal_users]
+    top_forms = [r for r in top_forms if r[2] >= min_signal_users]
+    top_stacks = [r for r in top_stacks if r[2] >= min_signal_users]
+    benefit_rows = [r for r in benefit_rows if r[2] >= min_signal_users]
+
     # Render Markdown report
     lines: list[str] = [
         f"# Biohacking Analysis Report — `r/{sub_clean}`",
@@ -886,6 +920,10 @@ def generate_report(
         f"External API Cost: **{external_cost}***",
         "",
         "> **How to read this report:** Every count below is deduplicated by **anonymised unique user** so one repetitive commenter cannot skew the numbers. Reddit posts reflect self-reported community signals—not medical advice or clinical incidence rates.",
+        ">",
+        f"> **Accuracy:** {ACCURACY_NOTE}",
+        ">",
+        f"> **Small groups:** figures covering fewer than {min_signal_users} people are left out or shown as `<{min_signal_users}`.",
         "",
         "## 1. Dataset Overview",
         "",
@@ -916,7 +954,7 @@ def generate_report(
         lines.append("|---|---|---:|---:|---:|---:|")
         for comp, cat, u_cnt, m_cnt, fh_cnt, dir_cnt in top_products:
             pct_direct = int(round(100 * dir_cnt / m_cnt)) if m_cnt else 0
-            lines.append(f"| `{comp}` | `{cat}` | {u_cnt:,} | {m_cnt:,} | {fh_cnt:,} | {pct_direct}% |")
+            lines.append(f"| `{comp}` | `{cat}` | {u_cnt:,} | {m_cnt:,} | {_fmt_people(fh_cnt, min_signal_users)} | {pct_direct}% |")
     else:
         lines.append("_No tracked products matched in this dataset yet._")
 
@@ -946,7 +984,7 @@ def generate_report(
     lines.extend(["", "## 5. Convergence Upon Dosage Consensus Over Time", ""])
     lines.extend(
         [
-            "*Tracks whether the spread (`IQR/Median`) shrinks across chronological time buckets (weekly for pilots, monthly/quarterly for multi-year archives). Requires ≥ 2 populated buckets with ≥ 3 distinct users each.*",
+            f"*Tracks whether the spread (`IQR/Median`) shrinks across chronological time buckets (weekly for pilots, monthly/quarterly for multi-year archives). Requires ≥ 2 populated buckets with ≥ {max(MIN_BUCKET_USERS, min_dose_users)} distinct users each.*",
             "",
         ]
     )
@@ -976,12 +1014,10 @@ def generate_report(
         lines.append("|---|---|---|")
         for comp in regimen_compounds:
             r_top = ", ".join(
-                f"`{k}` ({len(v)})"
-                for k, v in sorted(routes_by_comp.get(comp, {}).items(), key=lambda kv: -len(kv[1]))[:3]
+                f"`{k}` ({n})" for k, n in _top_groups(routes_by_comp.get(comp, {}), min_signal_users, 3)
             ) or "—"
             t_top = ", ".join(
-                f"`{k}` ({len(v)})"
-                for k, v in sorted(timings_by_comp.get(comp, {}).items(), key=lambda kv: -len(kv[1]))[:4]
+                f"`{k}` ({n})" for k, n in _top_groups(timings_by_comp.get(comp, {}), min_signal_users, 4)
             ) or "—"
             lines.append(f"| `{comp}` | {r_top} | {t_top} |")
     else:
@@ -1024,7 +1060,7 @@ def generate_report(
         lines.append("|---|---|---:|---:|---:|---|---:|---:|---:|---|")
         for sig in signals[:30]:
             lines.append(
-                f"| `{sig.compound}` | `{sig.symptom}` | {sig.users_both} | {sig.single_agent_users} | "
+                f"| `{sig.compound}` | `{sig.symptom}` | {sig.users_both} | {_fmt_people(sig.single_agent_users, min_signal_users)} | "
                 f"**{sig.ror:.2f}** | {sig.ci_low:.2f} – {sig.ci_high:.2f} | {sig.raw_ror:.2f} | {sig.p_value:.4g} | {sig.fdr_q:.4g} | {_format_ror_flags(sig)} |"
             )
     else:
@@ -1194,6 +1230,10 @@ def generate_comparison_report(
         "",
         f"*Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | External API Cost: **{external_cost}***",
         "",
+        f"> **Accuracy:** {ACCURACY_NOTE}",
+        ">",
+        f"> **Small groups:** figures covering fewer than {min_signal_users} people are left out or shown as `<{min_signal_users}`.",
+        "",
         "## 1. Corpus Overview",
         "",
         "| Subreddit | Date Range | Posts | Comments | Distinct Users |",
@@ -1225,7 +1265,7 @@ def generate_comparison_report(
     sep = "|---|" + "|".join("---:" for _ in subs) + "|"
     lines.extend([header, sep])
     for cat in all_cats:
-        vals = " | ".join(f"{cat_mix[s].get(cat, 0):,}" for s in subs)
+        vals = " | ".join(_fmt_people(cat_mix[s].get(cat, 0), min_signal_users) for s in subs)
         lines.append(f"| `{cat}` | {vals} |")
 
     lines.extend(["", "## 3. Top 10 Products per Subreddit", ""])
@@ -1236,7 +1276,7 @@ def generate_comparison_report(
         for s in subs:
             if idx < len(top_prods[s]):
                 comp, cat, u_cnt = top_prods[s][idx]
-                cells.append(f"`{comp}` ({u_cnt})")
+                cells.append(f"`{comp}` ({_fmt_people(u_cnt, min_signal_users)})")
             else:
                 cells.append("—")
         lines.append(f"| {idx + 1} | " + " | ".join(cells) + " |")
@@ -1282,7 +1322,7 @@ def generate_comparison_report(
             lines.append("|---|---|---:|---:|---:|---|---:|---|")
             for sig in top_signals[s]:
                 lines.append(
-                    f"| `{sig.compound}` | `{sig.symptom}` | {sig.users_both} | {sig.single_agent_users} | "
+                    f"| `{sig.compound}` | `{sig.symptom}` | {sig.users_both} | {_fmt_people(sig.single_agent_users, min_signal_users)} | "
                     f"**{sig.ror:.2f}** | {sig.ci_low:.2f} – {sig.ci_high:.2f} | {sig.fdr_q:.4g} | {_format_ror_flags(sig)} |"
                 )
         else:

@@ -46,6 +46,7 @@ Reddit posts in biohacking communities contain sensitive, self-disclosed health 
    - **This is pseudonymisation, not anonymisation.** The local database also holds post text and Reddit message IDs, which can lead back to the original post and its author, so keep it private.
 2. **Never commit raw Reddit data to GitHub:**  
    `data/raw/`, `data/db/`, `*.jsonl`, and `*.duckdb` are strictly `.gitignore`d. Only code, configuration dictionaries, documentation, and **aggregated, anonymised statistics** (never raw post dumps or identifying quotes) belong in this repository.
+   - **Hide small groups:** published figures must cover at least 5 people. Reports and dashboards do this by default, so do not publish any made with a lower `--min-users` or `--min-dose-users`.
 3. **Respect polite rate limits:**  
    Arctic Shift is a community-funded free service. Our fetcher uses a descriptive `User-Agent`, polite pacing between requests, and exponential backoff on rate-limit responses so we never abuse it.
 4. **Honest interpretation of findings:**  
