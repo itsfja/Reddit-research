@@ -107,4 +107,4 @@ reddit-research apply-llm --subreddit biohacking --model qwen4-35b-a3b
 | `src/reddit_research/` | The Python pipeline code (fetch → store → extract → analyse) |
 | `tests/` | Automated tests verifying every calculation and parsing rule |
 | `data/` | Local-only raw downloads & DuckDB database (**gitignored** — never pushed to GitHub) |
-| `reports/` | Aggregated, anonymised Markdown summary reports |
+| `reports/` | Milestone reports in dated folders: aggregated figures only, with groups of fewer than 5 people hidden |
