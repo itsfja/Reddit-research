@@ -946,7 +946,6 @@ def test_extract_llm_engine_defaults_and_progress_dots(tmp_path: Path, monkeypat
 
 def test_extract_llm_workers_run_in_parallel_after_first_message(tmp_path: Path, monkeypatch) -> None:
     import threading
-    import time
     import urllib.error
 
     import pytest
@@ -987,23 +986,33 @@ def test_extract_llm_workers_run_in_parallel_after_first_message(tmp_path: Path,
     assert set(rows) == {m for m, _, _ in pending} - {"m3"}
     assert all(json.loads(v)["mentions"][0]["product_raw"] == k for k, v in rows.items())
 
-    # Ctrl+C drops the queue rather than working through it
+    # Ctrl+C drops the queue rather than working through it. Five requests finish, which triggers
+    # it; later ones stay in flight until the pool has been told to stop, so speed cannot matter.
     started: list[str] = []
+    told_to_stop = threading.Event()
 
-    def slow_call(text, *_args, **_kwargs):
+    class SignallingPool(llm_mod.ThreadPoolExecutor):
+        def shutdown(self, wait=True, *, cancel_futures=False):
+            super().shutdown(wait=False, cancel_futures=cancel_futures)
+            told_to_stop.set()
+            super().shutdown(wait=wait)
+
+    def held_call(text, *_args, **_kwargs):
         started.append(text)
-        time.sleep(0.01)
+        if int(text[1:]) >= 5:
+            assert told_to_stop.wait(timeout=30)
         return llm_mod.LLMExtractionPayload()
 
     def press_ctrl_c(_count):
         raise KeyboardInterrupt
 
     pending[:] = [(f"m{i}", f"m{i}", "") for i in range(500)]
-    monkeypatch.setattr(llm_mod, "call_local_llm", slow_call)
+    monkeypatch.setattr(llm_mod, "call_local_llm", held_call)
+    monkeypatch.setattr(llm_mod, "ThreadPoolExecutor", SignallingPool)
     monkeypatch.setattr(llm_mod, "_emit_progress_dots", press_ctrl_c)
     with pytest.raises(KeyboardInterrupt):
         llm_mod.run_local_llm_extraction("biohacking", settings, workers=4, dot_every=5)
-    assert len(started) < 100
+    assert len(started) <= 5 + 4  # the finished requests plus one in flight per worker
 
 
 def _stack_test_settings(tmp_path: Path) -> Settings:
