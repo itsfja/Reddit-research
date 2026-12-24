@@ -18,7 +18,10 @@ from .analyze import (
     SMALL_N_THRESHOLD,
     _compute_dosage_tables,
     _compute_ror_signals,
+    _count_product_users,
+    _side_effect_filter_label,
     _fmt_ts,
+    _external_api_cost,
     _get_extraction_provenance,
 )
 from .config import Settings
@@ -32,6 +35,7 @@ def collect_dashboard_payload(
     min_signal_users: int = DEFAULT_MIN_USERS,
     min_dose_users: int = DEFAULT_MIN_USERS,
     max_stack_size: int = 4,
+    all_experiences: bool = False,
 ) -> dict[str, Any]:
     """Build a JSON-serialisable dictionary of anonymised aggregates for the HTML explorer."""
     subs = [s.strip().lower().removeprefix("r/") for s in subreddits]
@@ -193,10 +197,11 @@ def collect_dashboard_payload(
                 for cv in convergence_list
             ]
 
-            total_exposed, signals_raw = _compute_ror_signals(
+            total_exposed = _count_product_users(conn, sub, max_stack_size=max_stack_size)
+            _, signals_raw = _compute_ror_signals(
                 conn,
                 sub,
-                first_hand_only=False,
+                first_hand_only=not all_experiences,
                 min_signal_users=min_signal_users,
                 max_stack_size=max_stack_size,
             )
@@ -269,13 +274,15 @@ def collect_dashboard_payload(
                 "signals": signals,
                 "benefits": benefits,
             }
+        external_cost = _external_api_cost(conn, subs)
     finally:
         conn.close()
 
     return {
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "subreddits": subs,
-        "external_cost": "£0.00",
+        "external_cost": external_cost,
+        "signal_filter": _side_effect_filter_label(not all_experiences),
         "data": data_by_sub,
     }
 
@@ -417,8 +424,8 @@ function renderHeader() {
     ["Usable Messages", ov.messages.toLocaleString(), `${ov.posts.toLocaleString()} posts · ${ov.comments.toLocaleString()} comments`],
     ["Distinct Users", ov.distinct_users.toLocaleString(), `${ov.exposed_users.toLocaleString()} discussing tracked items`],
     ["Normalised Doses", ov.dose_events.toLocaleString(), `${cur.consensus.length} compounds with consensus stats`],
-    ["Side-Effect Signals", cur.signals.length.toLocaleString(), "User-deduplicated ROR (stack ≤ 4)"],
-    ["External API Spend", PAYLOAD.external_cost, "Arctic Shift + local DuckDB"]
+    ["Side-Effect Signals", cur.signals.length.toLocaleString(), `User-deduplicated ROR (stack ≤ 4), ${PAYLOAD.signal_filter}`],
+    ["External API Spend", PAYLOAD.external_cost.split(" (")[0], PAYLOAD.external_cost.startsWith("Paid") ? PAYLOAD.external_cost.slice(6, -1) : "Arctic Shift + local DuckDB"]
   ].map(([l, v, sub]) => `
     <div class="card">
       <div class="kpi-label">${esc(l)}</div>
@@ -611,7 +618,7 @@ function renderMain() {
     );
     el.innerHTML = `
       <div class="card">
-        <h2 style="margin:0 0 8px;font-size:16px">Side-Effect Signal Detection (User-Deduplicated ROR, stack ≤ 4)</h2>
+        <h2 style="margin:0 0 8px;font-size:16px">Side-Effect Signal Detection (User-Deduplicated ROR, stack ≤ 4, ${esc(PAYLOAD.signal_filter)})</h2>
         <div class="controls">
           <input type="search" placeholder="Filter product or symptom…" value="${esc(searchQuery)}" oninput="onSearch(this.value)" />
           <label style="font-size:13px;display:flex;align-items:center;gap:6px;cursor:pointer">
@@ -761,6 +768,7 @@ def generate_dashboard_html(
     min_signal_users: int = DEFAULT_MIN_USERS,
     min_dose_users: int = DEFAULT_MIN_USERS,
     max_stack_size: int = 4,
+    all_experiences: bool = False,
 ) -> Path:
     """Render a standalone, offline-capable interactive HTML dashboard from DuckDB aggregates."""
     payload = collect_dashboard_payload(
@@ -769,6 +777,7 @@ def generate_dashboard_html(
         min_signal_users=min_signal_users,
         min_dose_users=min_dose_users,
         max_stack_size=max_stack_size,
+        all_experiences=all_experiences,
     )
     out = output_path or (settings.reports_dir / "dashboard.html")
     out.parent.mkdir(parents=True, exist_ok=True)

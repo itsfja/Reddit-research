@@ -310,6 +310,23 @@ def _get_extraction_provenance(conn, sub_clean: str) -> dict[str, int]:
     }
 
 
+# Model names starting with these were read by a paid cloud API rather than on the owner's PC.
+PAID_API_MODEL_PREFIXES = ("deepseek",)
+
+
+def _external_api_cost(conn, subs: list[str]) -> str:
+    """Say whether any saved LLM answers behind these subreddits came from a paid API."""
+    models = [
+        row[0]
+        for row in conn.execute(
+            f"SELECT DISTINCT model_name FROM llm_extractions WHERE subreddit IN ({','.join('?' for _ in subs)}) ORDER BY 1",
+            subs,
+        ).fetchall()
+    ]
+    paid = [m for m in models if m.lower().startswith(PAID_API_MODEL_PREFIXES)]
+    return f"Paid ({', '.join(paid)}; see the spend ledger in docs/03)" if paid else "£0.00"
+
+
 def _quantile(sorted_vals: list[float], q: float) -> float:
     """Linear-interpolated quantile on a non-empty sorted list."""
     n = len(sorted_vals)
@@ -491,6 +508,24 @@ def _compute_dosage_tables(
     return consensus_list, convergence_list
 
 
+def _count_product_users(conn, sub_clean: str, *, first_hand_only: bool = False, max_stack_size: int = 4) -> int:
+    """Distinct non-deleted users mentioning at least one tracked product."""
+    exp_sql = "AND experience_type = 'first_hand'" if first_hand_only else ""
+    return int(
+        conn.execute(
+            f"""
+            SELECT count(DISTINCT author_hash) FROM product_mentions
+            WHERE subreddit = ? AND author_hash != 'DELETED' AND stack_size <= ? {exp_sql}
+            """,
+            [sub_clean, max_stack_size],
+        ).fetchone()[0]
+    )
+
+
+def _side_effect_filter_label(first_hand: bool) -> str:
+    return "first-hand reports only" if first_hand else "all experience types"
+
+
 def _compute_ror_signals(
     conn,
     sub_clean: str,
@@ -667,8 +702,15 @@ def generate_report(
     min_signal_users: int = DEFAULT_MIN_USERS,
     min_dose_users: int = DEFAULT_MIN_USERS,
     first_hand_only: bool = False,
+    all_experiences: bool = False,
 ) -> Path:
-    """Compute aggregated stats from DuckDB and save a plain-English Markdown report."""
+    """Compute aggregated stats from DuckDB and save a plain-English Markdown report.
+
+    Side effects count first-hand reports only unless `all_experiences` is set: in hand-scored
+    r/biohacking messages, links from general talk were mostly wrong. `first_hand_only`
+    restricts every other section too.
+    """
+    first_hand_signals = first_hand_only or not all_experiences
     sub_clean = subreddit.strip().lower().removeprefix("r/")
     out = output_path or (settings.reports_dir / f"report_{sub_clean}.md")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -797,15 +839,17 @@ def generate_report(
         )
 
         # Side-effect ROR signals
-        total_exposed, signals = _compute_ror_signals(
+        total_exposed = _count_product_users(conn, sub_clean, first_hand_only=first_hand_only)
+        _, signals = _compute_ror_signals(
             conn,
             sub_clean,
-            first_hand_only=first_hand_only,
+            first_hand_only=first_hand_signals,
             min_signal_users=min_signal_users,
         )
 
         # Extraction provenance (Stage-A rules vs Stage-B local LLM)
         provenance = _get_extraction_provenance(conn, sub_clean)
+        external_cost = _external_api_cost(conn, [sub_clean])
 
         # Perceived benefits
         benefit_rows = conn.execute(
@@ -838,7 +882,8 @@ def generate_report(
         "",
         f"*Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | "
         f"Filter: `{'first-hand experiences only' if first_hand_only else 'all experience types'}` | "
-        f"External API Cost: **£0.00***",
+        f"Side effects: `{_side_effect_filter_label(first_hand_signals)}` | "
+        f"External API Cost: **{external_cost}***",
         "",
         "> **How to read this report:** Every count below is deduplicated by **anonymised unique user** so one repetitive commenter cannot skew the numbers. Reddit posts reflect self-reported community signals—not medical advice or clinical incidence rates.",
         "",
@@ -965,11 +1010,11 @@ def generate_report(
             "",
             "## 9. Side-Effect Signals (User-Deduplicated Reporting Odds Ratio)",
             "",
-            f"*Showing `(product, side_effect)` pairs reported by at least **{min_signal_users}** distinct users (excluding negated mentions like \"no nausea\"). "
+            f"*Counting **{_side_effect_filter_label(first_hand_signals)}**. Showing `(product, side_effect)` pairs reported by at least **{min_signal_users}** distinct users (excluding negated mentions like \"no nausea\"). "
             "Uses a consistent **user-level 2×2 table** over all distinct non-deleted corpus users (`N`), split into bands of users with similar message counts so that frequent posters, who mention more of everything, do not create false links. "
             "`ROR` is the pooled **Mantel–Haenszel** estimate across bands (`Raw ROR` is the same figure without the split), with **two-sided stratified exact p-values** and **Benjamini–Hochberg FDR (`q`)** across all tested pairs. "
             "Rows with `ci_low ≤ 1.0` are **not statistically significant** even when ROR > 2.0. "
-            "Side effects read by the local LLM count only towards the product they were attributed to; rule-extracted ones count towards every product the user mentioned. "
+            "Side effects read by the LLM count only towards the product they were attributed to; rule-extracted ones count towards every product the user mentioned. "
             "`Single-Agent Users` counts same-message `stack_size = 1` co-occurrences as a stack-confounding check.*",
             "",
         ]
@@ -1009,7 +1054,7 @@ def generate_report(
     )
     if provenance["dose_llm"] > 0 or provenance["symptom_llm"] > 0:
         lines.append(
-            "\n*Note: This report aggregates a **mixed** table of Stage-A rule and Stage-B local LLM rows. "
+            "\n*Note: This report aggregates a **mixed** table of Stage-A rule and Stage-B LLM rows. "
             "Stage-B LLM extraction is pre-filtered by Stage-A rule recall (`product_mentions` + dose/symptom hits by default).*"
         )
     else:
@@ -1027,6 +1072,7 @@ def generate_comparison_report(
     output_path: Path | None = None,
     min_signal_users: int = DEFAULT_MIN_USERS,
     min_dose_users: int = DEFAULT_MIN_USERS,
+    all_experiences: bool = False,
 ) -> Path:
     """Compare two or more subreddits side-by-side (focus, dosage consensus, and side-effect signals)."""
     subs = [s.strip().lower().removeprefix("r/") for s in subreddits]
@@ -1088,10 +1134,12 @@ def generate_comparison_report(
             dose_maps[sub] = {c.compound: c for c in c_list}
 
             _, sigs = _compute_ror_signals(
-                conn, sub, first_hand_only=False, min_signal_users=min_signal_users
+                conn, sub, first_hand_only=not all_experiences, min_signal_users=min_signal_users
             )
             top_signals[sub] = sigs[:10]
             provenance_by_sub[sub] = _get_extraction_provenance(conn, sub)
+
+        external_cost = _external_api_cost(conn, subs)
 
         # Cross-subreddit user overlap & cross-post deduplication stats (Issue #21)
         placeholders = ",".join("?" for _ in subs)
@@ -1144,7 +1192,7 @@ def generate_comparison_report(
     lines: list[str] = [
         f"# Cross-Subreddit Comparison: {' vs. '.join(f'`r/{s}`' for s in subs)}",
         "",
-        f"*Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | External API Cost: **£0.00***",
+        f"*Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | External API Cost: **{external_cost}***",
         "",
         "## 1. Corpus Overview",
         "",
@@ -1220,7 +1268,7 @@ def generate_comparison_report(
         lines.append("_No shared compounds met the minimum dosage user threshold across both subreddits._")
 
     lines.extend(["", "## 5. Strongest Side-Effect Signals per Subreddit (Top ROR)", ""])
-    lines.extend(["*`ROR` compares users with similar message counts, so frequent posters do not create false links.*", ""])
+    lines.extend([f"*Counting **{_side_effect_filter_label(not all_experiences)}**. `ROR` compares users with similar message counts, so frequent posters do not create false links.*", ""])
     for s in subs:
         prov = provenance_by_sub[s]
         prov_tag = (

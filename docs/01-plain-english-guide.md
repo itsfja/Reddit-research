@@ -102,10 +102,10 @@ $$\text{ROR} = \frac{a \times d}{b \times c}$$
 ## 6. Five Traps That Ruin Reddit Health Analysis (And How We Guard Against Them)
 
 1. **One loud person spamming 20 comments:**  
-   *Fix:* We anonymise (hash) each Reddit username into a random code like `u_9f3a1c...` and count **unique users** per `(product, symptom)`, not raw comments.
+   *Fix:* We replace each Reddit username with a code like `u2_9f3a1c...`, made with a private key, and count **unique users** per `(product, symptom)`, not raw comments.
 2. **Rumours vs. real experience:**  
    *"I heard ashwagandha causes anhedonia"* is NOT a real side-effect report!  
-   *Fix:* We classify messages into **first-hand** (*"I took..."*, *"gave me..."*), **question** (*"Does anyone get..."*), or **second-hand/general**, and let you filter strictly to first-hand reports.
+   *Fix:* We classify messages into **first-hand** (*"I took..."*, *"gave me..."*), **question** (*"Does anyone get..."*), or **second-hand/general**, and count only **first-hand** reports as side effects. Add `--all-experiences` to `analyze`, `compare` or `dashboard` to count the rest too.
 3. **Stacks (taking 8 things at once):**  
    If someone takes 8 supplements and feels anxious, you can't be sure which one caused it.  
    *Fix:* We record how many products appear in the same message (`stack_size`) so you can compare **single-product reports** against **multi-product stacks**.

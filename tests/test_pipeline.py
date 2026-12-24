@@ -15,7 +15,7 @@ from reddit_research.analyze import (
     generate_report,
     summarize_user_doses,
 )
-from reddit_research.config import REPO_ROOT, Settings, hash_author
+from reddit_research.config import REPO_ROOT, Settings
 from reddit_research.extract_rules import (
     attribute_doses,
     classify_experience,
@@ -31,16 +31,6 @@ from reddit_research.extract_rules import (
     run_extraction,
 )
 from reddit_research.store import load_jsonl_into_db
-
-
-def test_author_hashing_is_deterministic_and_anonymised() -> None:
-    h1 = hash_author("BioHacker_Jane", salt="test-salt")
-    h2 = hash_author("biohacker_jane", salt="test-salt")
-    assert h1 == h2
-    assert h1.startswith("u_")
-    assert "jane" not in h1.lower()
-    assert hash_author("[deleted]") == "DELETED"
-    assert hash_author("AutoModerator") == "BOT:automoderator"
 
 
 def test_product_and_form_matching() -> None:
@@ -768,7 +758,7 @@ def test_non_product_symptoms_and_user_level_ror_table(tmp_path: Path) -> None:
     assert 0.0 <= sig.p_value <= 1.0
     assert 0.0 <= sig.fdr_q <= 1.0
 
-    report_text = generate_report("biohacking", settings, min_signal_users=2, min_dose_users=1).read_text(encoding="utf-8")
+    report_text = generate_report("biohacking", settings, min_signal_users=2, min_dose_users=1, all_experiences=True).read_text(encoding="utf-8")
     assert "FDR q" in report_text
     assert "not sig. (CI≤1)" in report_text
     assert "small n (<10)" in report_text
@@ -851,6 +841,19 @@ def test_provenance_split_and_cross_post_dedup_in_compare(tmp_path: Path) -> Non
     dash_payload = collect_dashboard_payload(["biohacking", "Biohackers"], settings, min_signal_users=1, min_dose_users=1)
     assert dash_payload["data"]["biohacking"]["provenance"]["symptom_llm"] == 1
     assert dash_payload["data"]["biohacking"]["provenance"]["dose_llm"] == 1
+    assert "External API Cost: **£0.00**" in cmp_text and dash_payload["external_cost"] == "£0.00"
+
+    # Answers from a paid API must be declared, not reported as £0.00
+    conn = connect_db(settings)
+    conn.execute(
+        "INSERT INTO llm_extractions VALUES (?, ?, ?, ?, ?)",
+        ["uniq_1", "biohackers", "deepseek-flash", payload.model_dump_json(), 1760000200],
+    )
+    conn.close()
+    paid_text = generate_comparison_report(["biohacking", "Biohackers"], settings, min_signal_users=1, min_dose_users=1).read_text(encoding="utf-8")
+    assert "External API Cost: **Paid (deepseek-flash" in paid_text and "£0.00" not in paid_text
+    paid_dash = collect_dashboard_payload(["biohacking", "Biohackers"], settings, min_signal_users=1, min_dose_users=1)
+    assert paid_dash["external_cost"].startswith("Paid (deepseek-flash")
 
 
 def test_cli_small_n_defaults_raised() -> None:
@@ -1080,6 +1083,50 @@ def test_llm_side_effects_count_only_for_the_product_blamed(tmp_path: Path) -> N
     assert "| `retatrutide` | `better_sleep` |" not in report
 
 
+def test_side_effects_count_first_hand_reports_by_default(tmp_path: Path) -> None:
+    from reddit_research.cli import build_parser
+    from reddit_research.dashboard import collect_dashboard_payload
+    from reddit_research.store import connect_db
+
+    settings = _stack_test_settings(tmp_path)
+    conn = connect_db(settings)
+    # Two people had nausea themselves; two others only say magnesium can cause headaches
+    for i, (exp, symptom) in enumerate([("first_hand", "nausea_vomiting")] * 2 + [("general", "headache")] * 2):
+        conn.execute(
+            "INSERT INTO posts VALUES (?, 'biohacking', ?, 1760000000, 't', 't', 1, 0)",
+            [f"p{i}", f"u{i}"],
+        )
+        conn.execute(
+            "INSERT INTO product_mentions VALUES (?, 'post', 'biohacking', ?, 1760000000, 'magnesium', 'mineral', NULL, 'magnesium', 'direct', ?, '[]', '[]', '[]', 1)",
+            [f"p{i}", f"u{i}", exp],
+        )
+        conn.execute(
+            "INSERT INTO symptom_mentions VALUES (?, 'post', 'biohacking', ?, 1760000000, ?, 'side_effect', FALSE, ?, ?, 'magnesium')",
+            [f"p{i}", f"u{i}", symptom, symptom, exp],
+        )
+    conn.close()
+
+    limits = {"min_signal_users": 2, "min_dose_users": 1}
+    for wide, label in ((False, "first-hand reports only"), (True, "all experience types")):
+        report = generate_report("biohacking", settings, all_experiences=wide, **limits).read_text(encoding="utf-8")
+        compare = generate_comparison_report(["biohacking"], settings, all_experiences=wide, **limits).read_text(encoding="utf-8")
+        payload = collect_dashboard_payload(["biohacking"], settings, all_experiences=wide, **limits)
+        for text in (report, compare):
+            assert "| `magnesium` | `nausea_vomiting` |" in text
+            assert ("| `magnesium` | `headache` |" in text) is wide
+            assert f"Counting **{label}**" in text
+        found = {s["symptom"] for s in payload["data"]["biohacking"]["signals"]}
+        assert found == ({"nausea_vomiting", "headache"} if wide else {"nausea_vomiting"})
+        assert payload["signal_filter"] == label
+        # The other sections still count everyone who mentions a product
+        assert payload["data"]["biohacking"]["overview"]["exposed_users"] == 4
+        assert "| Distinct users mentioning ≥1 tracked product | 4 |" in report
+
+    for command in ("analyze", "compare", "dashboard", "run-pilot"):
+        assert build_parser().parse_args([command]).all_experiences is False
+        assert build_parser().parse_args([command, "--all-experiences"]).all_experiences is True
+
+
 def test_existing_database_gains_symptom_compound_column_without_losing_rows(tmp_path: Path) -> None:
     from reddit_research.store import connect_db
 
@@ -1236,3 +1283,12 @@ def test_products_only_the_llm_recognises_count_as_users_of_that_product(tmp_pat
         assert [(s.compound, s.symptom, s.users_both) for s in signals] == [
             ("glow_klow_blend", "injection_site_reaction", 1)
         ]
+
+
+def test_llm_request_sends_whole_long_message() -> None:
+    from reddit_research.extract_llm import build_llm_request_body
+
+    text = "I take creatine. " * 500 + "It gave me a headache."
+    prompt = build_llm_request_body(text, "x" * 1000)["messages"][1]["content"]
+    assert prompt.endswith(text)
+    assert "x" * 450 in prompt and "x" * 451 not in prompt

@@ -34,8 +34,16 @@ class Settings(BaseModel):
     max_retries: int = 15  # Patiently rides out brief 2-10 min Arctic Shift load spikes
     page_limit: int | str = "auto"  # Arctic Shift 'auto' returns 100-1000 items depending on server capacity
 
-    # Privacy salt for one-way username hashing.
-    # You can override this via REDDIT_RESEARCH_HASH_SALT in your local shell.
+    # Secret key for author IDs (see author_ids.py). Kept outside the repo and the data folder,
+    # so copying either one does not copy the key.
+    author_key_path: Path = Field(
+        default_factory=lambda: Path(
+            os.environ.get("REDDIT_RESEARCH_KEY_FILE") or Path.home() / ".reddit-research" / "author_key"
+        )
+    )
+
+    # Salt of the legacy first-step hash. It is public and gives no protection by itself:
+    # change it only if your existing data was downloaded with a different one.
     hash_salt: str = Field(
         default_factory=lambda: os.environ.get(
             "REDDIT_RESEARCH_HASH_SALT", "reddit-research-local-salt-v1"
@@ -64,12 +72,8 @@ BOT_AUTHORS: frozenset[str] = frozenset(
 DELETED_MARKERS: frozenset[str] = frozenset({"[deleted]", "[removed]", ""})
 
 
-def hash_author(author: str | None, salt: str = "reddit-research-local-salt-v1") -> str:
-    """Convert a Reddit username into an irreversible anonymised ID.
-
-    Keeping a consistent hash lets us deduplicate repeat posts by the same user
-    without ever storing their real Reddit username on disk.
-    """
+def legacy_author_hash(author: str | None, *, salt: str) -> str:
+    """First step of an author ID. Reversible by guessing, so never store it: use `author_id`."""
     if not author:
         return "DELETED"
     cleaned = author.strip().lower()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -185,6 +186,26 @@ def connect_db(settings: Settings) -> duckdb.DuckDBPyConnection:
     return conn
 
 
+def _refuse_mixed_ids(conn: duckdb.DuckDBPyConnection, author_ids: set[str]) -> None:
+    """Stop old (`u_`) and keyed (`u2_`) IDs meeting in one database, which would count people twice."""
+    old = any(re.fullmatch(r"u_[0-9a-f]{16}", a) for a in author_ids)
+    keyed = any(a.startswith("u2_") for a in author_ids)
+    if not old and not keyed:
+        return
+    stored_old, stored_keyed = conn.execute(
+        """
+        SELECT coalesce(bool_or(regexp_matches(author_hash, '^u_[0-9a-f]{16}$')), FALSE),
+               coalesce(bool_or(starts_with(author_hash, 'u2_')), FALSE)
+        FROM (SELECT author_hash FROM posts UNION ALL SELECT author_hash FROM comments)
+        """
+    ).fetchone()
+    if (old or stored_old) and (keyed or stored_keyed):
+        raise ValueError(
+            "These downloads and the database use different kinds of author ID. "
+            "Run `reddit-research secure-ids` to convert the old ones, then try again."
+        )
+
+
 def _is_usable_author(author_hash: str) -> bool:
     return not author_hash.startswith("BOT:")
 
@@ -261,6 +282,7 @@ def load_jsonl_files(
                 logger.warning(msg)
                 warnings.warn(msg, UserWarning, stacklevel=2)
             if post_rows:
+                _refuse_mixed_ids(conn, {row[2] for row in post_rows})
                 conn.executemany(
                     """
                     INSERT OR REPLACE INTO posts
@@ -318,6 +340,7 @@ def load_jsonl_files(
                 logger.warning(msg)
                 warnings.warn(msg, UserWarning, stacklevel=2)
             if comment_rows:
+                _refuse_mixed_ids(conn, {row[4] for row in comment_rows})
                 conn.executemany(
                     """
                     INSERT OR REPLACE INTO comments

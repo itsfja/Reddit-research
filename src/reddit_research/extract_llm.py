@@ -332,6 +332,11 @@ def _strip_json_fences(raw_text: str) -> str:
     return text
 
 
+# Reddit's own limit for a post is 40,000 characters, so whole messages are sent.
+MAX_MESSAGE_CHARS = 40_000
+MAX_PARENT_CHARS = 450
+
+
 def build_llm_request_body(
     message_text: str,
     context_text: str,
@@ -342,8 +347,8 @@ def build_llm_request_body(
     """Construct the OpenAI-compatible JSON body for Ollama/vLLM/Magnitude local extraction."""
     resolved = resolve_model_name(model_name)
     user_prompt = (
-        f"Parent Context (for resolving 'it'/'this' only):\n{context_text[:450] if context_text else '(none)'}\n\n"
-        f"Message to extract from:\n{message_text[:1800]}"
+        f"Parent Context (for resolving 'it'/'this' only):\n{context_text[:MAX_PARENT_CHARS] if context_text else '(none)'}\n\n"
+        f"Message to extract from:\n{message_text[:MAX_MESSAGE_CHARS]}"
     )
 
     body: dict[str, Any] = {

@@ -31,6 +31,8 @@ and wait for explicit approval before making a single paid API call.
 |---|---|---|---|---|
 | 2026-12-15 | Repository scaffolding, docs, Arctic Shift pilot fetcher, DuckDB & local rule extractor | Local / Open Source / Arctic Shift | Pre-approved (£0) | **£0.00** |
 | 2026-12-15 | Phase 1 dual-subreddit 4-month pilot (`r/biohacking` + `r/Biohackers`, 5,530 usable messages), dosage consensus/convergence engine, and accuracy audit | Local / Open Source / Arctic Shift | Pre-approved (£0) | **£0.00** |
+| 2026-12-22 | LLM extraction of `r/Biohackers` (116,994 messages answered), including a 300-message test. Message text only; IDs left out and `u/` names masked | DeepSeek API (`deepseek-flash`) | Approved by owner in three steps (limits $0.25, $20 and $1.50) | **$14.76** |
+| 2026-12-22 | Re-read of the 4,763 `r/Biohackers` messages over 1,800 characters, which the first run had cut short | DeepSeek API (`deepseek-flash`) | Approved by owner (limit $3) | **$1.17** |
 
 ---
 
@@ -39,7 +41,9 @@ and wait for explicit approval before making a single paid API call.
 Reddit posts in biohacking communities contain sensitive, self-disclosed health information (medications, mental health symptoms, dosages, lab results). Even though the posts are public:
 
 1. **Pseudonymise usernames immediately on download:**  
-   `fetch.py` replaces every `author` string with a **pseudonymised keyed/salted SHA-256 hash** (`author_hash`) before saving locally. Real Reddit usernames are never stored in our database or reports. Because low-entropy usernames can be brute-forced if the salt is known (tracked in issue `#25`), this is **pseudonymisation**, not mathematically irreversible anonymisation — do not treat the local database as anonymous. *(The `REDDIT_RESEARCH_HASH_SALT` rotation is deferred until the active backfill finishes so user IDs remain consistent across months.)*
+   `fetch.py` replaces every username with an ID made with **HMAC-SHA256 and a random secret key** (`author_hash`) before saving. Without the key, the ID cannot be reversed by trying known usernames. The key is created once by `reddit-research secure-ids` and lives in your user folder (`~/.reddit-research/author_key`), outside the repository and the data folder. Downloads stop if it is missing.
+   - **Back up the key privately, and not next to your database backups.** If it is lost, new downloads cannot be matched to existing users.
+   - **This is pseudonymisation, not anonymisation.** The local database also holds post text and Reddit message IDs, which can lead back to the original post and its author, so keep it private.
 2. **Never commit raw Reddit data to GitHub:**  
    `data/raw/`, `data/db/`, `*.jsonl`, and `*.duckdb` are strictly `.gitignore`d. Only code, configuration dictionaries, documentation, and **aggregated, anonymised statistics** (never raw post dumps or identifying quotes) belong in this repository.
 3. **Respect polite rate limits:**  
