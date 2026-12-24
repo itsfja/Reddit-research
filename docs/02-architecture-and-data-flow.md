@@ -23,7 +23,8 @@ flowchart TD
 
 | File | Responsibility | External Cost |
 |---|---|---|
-| `src/reddit_research/config.py` | Central settings: file paths, polite request delays, per-run safety caps, and salt for username hashing. | £0 |
+| `src/reddit_research/config.py` | Central settings: file paths, polite request delays, per-run safety caps, and the location of the private username key. | £0 |
+| `src/reddit_research/author_ids.py` | Turns usernames into IDs using your private key, and converts data downloaded before the key existed (`secure-ids`). | £0 |
 | `src/reddit_research/fetch.py` | Downloads posts and comments from Arctic Shift in time windows, respects rate limits & backoff on `429`/`422`, strips raw usernames into `author_hash`, and saves resumable `.jsonl` files. | £0 |
 | `src/reddit_research/store.py` | Loads `.jsonl` files into DuckDB (`posts` and `comments` tables), removes bots & `[deleted]`/`[removed]` items, deduplicates by Reddit ID, and builds a `messages_with_context` SQL view that attaches each comment's post title and parent text. | £0 |
 | `src/reddit_research/extract_rules.py` | Reads `config/products.yaml` and `config/symptoms.yaml`, scans every message + context, detects product aliases (mapping to `compound` + `form`), extracts dosages (`200 mg`), timing (`before bed`), `experience_type` (`first_hand` / `question` / `other`), negations (`no side effects`, `didn't cause`), and symptom mentions. Writes results into DuckDB. | £0 |
@@ -66,7 +67,7 @@ All local data is stored in a single file: `data/db/reddit_research.duckdb` (git
 | `message_id` | `VARCHAR` | Post or comment ID |
 | `message_type` | `VARCHAR` | `post` or `comment` |
 | `subreddit` | `VARCHAR` | Subreddit name |
-| `author_hash` | `VARCHAR` | Anonymised user ID (for deduplication) |
+| `author_hash` | `VARCHAR` | Keyed user ID (for deduplication) |
 | `created_utc` | `BIGINT` | Timestamp |
 | `compound` | `VARCHAR` | Canonical parent ingredient (e.g., `magnesium`) |
 | `product_form` | `VARCHAR` | Specific form if mentioned (e.g., `magnesium_glycinate`) |
@@ -82,7 +83,7 @@ All local data is stored in a single file: `data/db/reddit_research.duckdb` (git
 |---|---|---|
 | `message_id` | `VARCHAR` | Post or comment ID |
 | `subreddit` | `VARCHAR` | Subreddit name |
-| `author_hash` | `VARCHAR` | Anonymised user ID |
+| `author_hash` | `VARCHAR` | Keyed user ID |
 | `created_utc` | `BIGINT` | Timestamp |
 | `symptom` | `VARCHAR` | Canonical symptom/outcome (e.g., `insomnia`, `anhedonia`) |
 | `polarity` | `VARCHAR` | `side_effect` or `benefit` |

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .analyze import generate_comparison_report, generate_report
+from .author_ids import AuthorKeyError, secure_existing_ids
 from .backfill import ALIGNED_START_YEAR, backfill_year, format_backfill_status
 from .backup import backup_database
 from .config import Settings
@@ -216,7 +217,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ana.add_argument("--out", type=Path, default=None, help="Output Markdown report path")
     p_ana.add_argument("--min-users", type=int, default=5, help="Minimum distinct users for ROR table (default: 5)")
     p_ana.add_argument("--min-dose-users", type=int, default=5, help="Minimum distinct users for dosage consensus (default: 5)")
-    p_ana.add_argument("--first-hand-only", action="store_true", help="Restrict report to first-hand mentions")
+    p_ana.add_argument("--first-hand-only", action="store_true", help="Restrict every section to first-hand mentions")
+    p_ana.add_argument("--all-experiences", action="store_true", help="Count side effects from all messages, not only first-hand reports")
 
     # compare
     p_cmp = sub.add_parser("compare", help="Compare two or more loaded subreddits side-by-side.")
@@ -224,6 +226,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--out", type=Path, default=None)
     p_cmp.add_argument("--min-users", type=int, default=5)
     p_cmp.add_argument("--min-dose-users", type=int, default=5)
+    p_cmp.add_argument("--all-experiences", action="store_true", help="Count side effects from all messages, not only first-hand reports")
+
+    # secure-ids
+    sub.add_parser(
+        "secure-ids",
+        help="Create your private author key (first run) and convert existing downloads and database to it.",
+    )
 
     # dashboard
     p_dash = sub.add_parser("dashboard", help="Build a standalone offline-friendly interactive HTML dashboard.")
@@ -231,6 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dash.add_argument("--out", type=Path, default=None, help="Output HTML file (default: reports/dashboard.html)")
     p_dash.add_argument("--min-users", type=int, default=5)
     p_dash.add_argument("--min-dose-users", type=int, default=5)
+    p_dash.add_argument("--all-experiences", action="store_true", help="Count side effects from all messages, not only first-hand reports")
 
     # run-pilot
     p_pilot = sub.add_parser("run-pilot", help="Run fetch -> load -> extract -> analyze end-to-end.")
@@ -241,14 +251,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_pilot.add_argument("--min-users", type=int, default=5)
     p_pilot.add_argument("--min-dose-users", type=int, default=5)
     p_pilot.add_argument("--first-hand-only", action="store_true")
+    p_pilot.add_argument("--all-experiences", action="store_true", help="Count side effects from all messages, not only first-hand reports")
     p_pilot.add_argument("--out", type=Path, default=None)
 
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _run(argv)
+    except AuthorKeyError as exc:
+        raise SystemExit(f"[!] {exc}") from exc
+
+
+def _run(argv: list[str] | None) -> int:
     args = build_parser().parse_args(argv)
     settings = Settings()
+
+    if args.command == "secure-ids":
+        res = secure_existing_ids(settings)
+        print(f"Converted {res.file_ids_converted:,} IDs in {res.files_converted:,} downloaded files.")
+        print(f"Converted {res.db_users_converted:,} users in the database.")
+        print(f"{'Created your private key' if res.key_created else 'Used your private key'}: {res.key_path}")
+        print("Back up that file somewhere private, away from your database backups. Without it, new")
+        print("downloads cannot be matched to existing users.")
+        if res.file_ids_converted or res.db_users_converted:
+            print("Backups made before today still contain the old IDs. Make a new backup, then remove them.")
+        return 0
 
     if args.command == "fetch":
         max_p = None if args.max_posts == 0 else args.max_posts
@@ -402,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             min_signal_users=args.min_users,
             min_dose_users=args.min_dose_users,
             first_hand_only=args.first_hand_only,
+            all_experiences=args.all_experiences,
         )
         print(f"Report written -> {out}")
         return 0
@@ -413,6 +443,7 @@ def main(argv: list[str] | None = None) -> int:
             output_path=args.out,
             min_signal_users=args.min_users,
             min_dose_users=args.min_dose_users,
+            all_experiences=args.all_experiences,
         )
         print(f"Comparison report written -> {out}")
         return 0
@@ -424,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
             output_path=args.out,
             min_signal_users=args.min_users,
             min_dose_users=args.min_dose_users,
+            all_experiences=args.all_experiences,
         )
         print(f"Interactive dashboard written -> {out}")
         return 0
@@ -455,6 +487,7 @@ def main(argv: list[str] | None = None) -> int:
             min_signal_users=args.min_users,
             min_dose_users=args.min_dose_users,
             first_hand_only=args.first_hand_only,
+            all_experiences=args.all_experiences,
         )
         print(f"[4/4] Report written -> {out}")
         return 0

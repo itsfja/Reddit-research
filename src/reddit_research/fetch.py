@@ -2,7 +2,7 @@
 
 How pagination works:
 We walk backwards in time (`sort=desc`) using the `before` Unix timestamp
-cursor. Each record is anonymised (`author` -> `author_hash`) BEFORE it is
+cursor. Each username is replaced with a keyed ID (`author_hash`) BEFORE it is
 written to disk as JSONL, so real Reddit usernames never touch storage.
 """
 
@@ -18,7 +18,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import Settings, hash_author
+from .author_ids import author_id, load_author_key
+from .config import Settings
 
 
 @dataclass
@@ -212,12 +213,12 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
     raise RuntimeError(f"Failed to fetch {current_url} after {settings.max_retries} attempts: {last_err}")
 
 
-def _sanitize_post(raw: dict[str, Any], subreddit: str, salt: str) -> dict[str, Any]:
+def _sanitize_post(raw: dict[str, Any], subreddit: str, key: bytes, salt: str) -> dict[str, Any]:
     """Keep only fields needed for research and hash the username immediately."""
     return {
         "id": str(raw.get("id", "")),
         "subreddit": str(raw.get("subreddit", subreddit)).lower(),
-        "author_hash": hash_author(raw.get("author"), salt=salt),
+        "author_hash": author_id(raw.get("author"), key, salt=salt),
         "created_utc": int(raw.get("created_utc") or 0),
         "title": str(raw.get("title") or ""),
         "selftext": str(raw.get("selftext") or ""),
@@ -226,7 +227,7 @@ def _sanitize_post(raw: dict[str, Any], subreddit: str, salt: str) -> dict[str, 
     }
 
 
-def _sanitize_comment(raw: dict[str, Any], subreddit: str, salt: str) -> dict[str, Any]:
+def _sanitize_comment(raw: dict[str, Any], subreddit: str, key: bytes, salt: str) -> dict[str, Any]:
     """Keep only fields needed for research and hash the username immediately."""
     link_id = str(raw.get("link_id") or "")
     if link_id.startswith("t3_"):
@@ -236,7 +237,7 @@ def _sanitize_comment(raw: dict[str, Any], subreddit: str, salt: str) -> dict[st
         "subreddit": str(raw.get("subreddit", subreddit)).lower(),
         "link_id": link_id,
         "parent_id": str(raw.get("parent_id") or ""),
-        "author_hash": hash_author(raw.get("author"), salt=salt),
+        "author_hash": author_id(raw.get("author"), key, salt=salt),
         "created_utc": int(raw.get("created_utc") or 0),
         "body": str(raw.get("body") or ""),
         "score": int(raw.get("score") or 0),
@@ -280,6 +281,7 @@ def fetch_kind(
     if kind not in {"posts", "comments"}:
         raise ValueError(f"kind must be 'posts' or 'comments', got {kind!r}")
 
+    author_key = load_author_key(settings)  # Before any download: never save an unprotected ID
     settings.ensure_dirs()
     sub_clean = subreddit.strip().lower().removeprefix("r/")
     if output_path is not None:
@@ -385,9 +387,9 @@ def fetch_kind(
                     seen_ids.add(item_id)
 
                     clean = (
-                        _sanitize_post(raw, sub_clean, settings.hash_salt)
+                        _sanitize_post(raw, sub_clean, author_key, settings.hash_salt)
                         if kind == "posts"
-                        else _sanitize_comment(raw, sub_clean, settings.hash_salt)
+                        else _sanitize_comment(raw, sub_clean, author_key, settings.hash_salt)
                     )
                     ts = clean["created_utc"]
 

@@ -47,7 +47,13 @@ pytest -v
 ```
 *(If PowerShell says "running scripts is disabled on this system" on the `Activate.ps1` line, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, then re-run `.\.venv\Scripts\Activate.ps1`.)*
 
-### Step 4: Verify your `R:` NAS drive is mounted & writable
+### Step 4: Create your private key for usernames
+```powershell
+reddit-research secure-ids
+```
+Downloads will not start without this key. Copy the file it names somewhere private, such as a password manager, but **not** to the `R:` backup folder: anyone with both could work out who your users are. If you already have data from an older version, this command also converts it.
+
+### Step 5: Verify your `R:` NAS drive is mounted & writable
 ```powershell
 New-Item -ItemType Directory -Force -Path "R:\Reddit-research-backups"
 ```

@@ -27,7 +27,7 @@ If you are new to data pipelines, Reddit archives, or statistics, read these in 
 2. **[02 — Architecture & Data Flow](docs/02-architecture-and-data-flow.md)**  
    Diagrams showing how a Reddit comment becomes a side-effect statistic, plus exact folder and database layouts.
 3. **[03 — Cost & Ethics Policy](docs/03-cost-and-ethics-policy.md)**  
-   How we guarantee £0 spend, why we anonymise Reddit usernames, and what data is never uploaded to GitHub.
+   How we guarantee £0 spend, how we pseudonymise Reddit usernames, and what data is never uploaded to GitHub.
 4. **[04 — Open Decisions & Roadmap](docs/04-decisions-and-roadmap.md)**  
    Key choices waiting for your input (e.g., `r/biohacking` vs `r/Biohackers`, pilot size, rule-based vs AI extraction).
 5. **[05 — Academic & Commercial Data Reservoirs + Costs](docs/05-data-sources-and-costs.md)**  
@@ -60,22 +60,29 @@ pip install -e ".[dev]"
 pytest
 ```
 
-### 3. Download, load, extract & analyse (100% free)
+### 3. Create your private key for usernames (one-time)
+```powershell
+reddit-research secure-ids
+```
+Reddit usernames are replaced with IDs made from this key, and downloads will not start without it. Back up the file it names somewhere private, away from your database backups. If you already have data from an older version, the same command converts it in place: nothing is downloaded again, and saved LLM answers are kept.
+
+### 4. Download, load, extract & analyse (100% free)
 ```powershell
 reddit-research run-pilot --subreddit biohacking --days 30 --max-posts 300 --max-comments 1500
 reddit-research run-pilot --subreddit Biohackers --days 30 --max-posts 300 --max-comments 1500
 reddit-research compare --subreddits biohacking Biohackers --out reports\comparison.md
 reddit-research dashboard --subreddits biohacking Biohackers --out reports\dashboard.html
 ```
+Side effects count **first-hand reports only**. General talk ("X can cause Y") was mostly wrong when checked by hand; add `--all-experiences` to include it.
 
-### 4. Multi-year annual backfill & verified NAS backup (Windows 11 / `R:\`)
+### 5. Multi-year annual backfill & verified NAS backup (Windows 11 / `R:\`)
 ```powershell
 reddit-research backfill --subreddits biohacking Biohackers --year 2026 --backup-dest R:\Reddit-research-backups
 reddit-research backfill --status
 reddit-research backup --dest R:\Reddit-research-backups --tag manual_snapshot
 ```
 
-### 5. Optional Stage B: Upgrade accuracy with Local Qwen (£0 on 16 GB / 64 GB box)
+### 6. Optional Stage B: Upgrade accuracy with Local Qwen (£0 on 16 GB / 64 GB box)
 ```powershell
 # List all built-in Qwen presets (including 35B-A3B MoE & 14B/7B):
 reddit-research extract-llm --list-models
