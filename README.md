@@ -8,6 +8,30 @@
 
 ---
 
+## Results
+
+**[Open the interactive dashboard](https://itsfja.github.io/Reddit-research/)** (works in any browser, nothing to download)
+
+Or read the reports: **[the two groups compared](reports/2026-12-24/comparison.md)** · [r/biohacking](reports/2026-12-24/report_biohacking.md) · [r/Biohackers](reports/2026-12-24/report_biohackers.md)
+
+They cover about 2.3 million posts and comments from 306,396 people, July 2021 to December 2026.
+
+- **What people talk about:** the two groups differ sharply. Retatrutide dominates r/biohacking, while caffeine, magnesium and vitamin D lead in r/Biohackers.
+- **Doses:** both groups agree closely on tadalafil (typically 5 mg). Retatrutide is typically 2 mg in both, but with no real agreement.
+- **Side effects:** these pairs stand out in both groups, counting first-hand reports only:
+
+| Product | Side effect | People, r/biohacking | People, r/Biohackers |
+|---|---|---:|---:|
+| GHK-Cu | Injection-site reactions | 393 | 90 |
+| Retatrutide | Skin sensitivity | 225 | 16 |
+| Tesamorelin | Water retention | 74 | 17 |
+| PT-141 | Nausea or vomiting | 69 | 26 |
+| HGH | Water retention | 62 | 37 |
+
+> **Please read these with care.** They are self-reported Reddit posts, **not medical advice**, and a link does not show that a product caused a side effect. The posts were read by software, which makes mistakes: in 74 r/biohacking messages checked by one person, 24 of 28 first-hand side effects and 41 of 46 doses were right. **The r/Biohackers results have not been checked this way.** Figures covering fewer than 5 people are hidden.
+
+---
+
 ## Strict Cost Rule
 
 **Zero external spending is authorised without explicit written approval from the project owner (`itsfja`).**
@@ -107,4 +131,4 @@ reddit-research apply-llm --subreddit biohacking --model qwen4-35b-a3b
 | `src/reddit_research/` | The Python pipeline code (fetch → store → extract → analyse) |
 | `tests/` | Automated tests verifying every calculation and parsing rule |
 | `data/` | Local-only raw downloads & DuckDB database (**gitignored** — never pushed to GitHub) |
-| `reports/` | Milestone reports in dated folders: aggregated figures only, with groups of fewer than 5 people hidden |
+| `reports/` | Milestone reports in dated folders: aggregated figures only, with groups of fewer than 5 people hidden. Replaced pilot reports are in `reports/archive/` |
