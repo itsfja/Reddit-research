@@ -498,7 +498,7 @@ def test_fetch_omits_after_param_and_resumes_mid_month(tmp_path: Path, monkeypat
     )
     seen_urls: list[str] = []
 
-    def fake_get_json(url: str, _settings: Settings) -> dict:
+    def fake_get_json(url: str, _settings: Settings, _dots) -> dict:
         seen_urls.append(url)
         # Crucial assertion: `after=` must NEVER appear in Arctic Shift sort=desc URLs!
         assert "after=" not in url
@@ -583,6 +583,9 @@ def test_retry_wait_honors_ratelimit_reset_header() -> None:
 
 
 def test_fetch_holds_steady_limit_auto_across_pages(tmp_path: Path, monkeypatch) -> None:
+    import io
+    import urllib.error
+
     from reddit_research import fetch as fetch_mod
 
     settings = Settings(
@@ -601,30 +604,16 @@ def test_fetch_holds_steady_limit_auto_across_pages(tmp_path: Path, monkeypatch)
     def fake_sleep(sec: float) -> None:
         slept.append(sec)
 
-    call_num = 0
+    def fake_urlopen(req, timeout):
+        # Page 1 times out three times before answering; page 2 answers at once
+        seen_urls.append(req.full_url)
+        if len(seen_urls) <= 3:
+            raise urllib.error.HTTPError(req.full_url, 422, "Timeout", None, None)
+        first_page = len(seen_urls) == 4
+        item = {"id": "c2", "created_utc": 1500} if first_page else {"id": "c1", "created_utc": 900}
+        return io.BytesIO(json.dumps({"data": [{**item, "author": "alice", "body": "x"}]}).encode())
 
-    def fake_get_json(url: str, _settings: Settings) -> dict:
-        nonlocal call_num
-        call_num += 1
-        seen_urls.append(url)
-        if call_num == 1:
-            # Even if page 1 needed retries/fallback internally, page 2 must stay at limit=auto & 1.5s!
-            fetch_mod._LAST_RETRY_COUNT = 3
-            fetch_mod._LAST_USED_LIMIT = 100
-            return {
-                "data": [
-                    {"id": "c2", "subreddit": "biohackers", "author": "alice", "created_utc": 1500, "body": "p1"},
-                ]
-            }
-        fetch_mod._LAST_RETRY_COUNT = 0
-        fetch_mod._LAST_USED_LIMIT = "auto"
-        return {
-            "data": [
-                {"id": "c1", "subreddit": "biohackers", "author": "bob", "created_utc": 900, "body": "before"},
-            ]
-        }
-
-    monkeypatch.setattr(fetch_mod, "_http_get_json", fake_get_json)
+    monkeypatch.setattr(fetch_mod.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(fetch_mod.time, "sleep", fake_sleep)
 
     out = tmp_path / "out.jsonl"
@@ -637,14 +626,14 @@ def test_fetch_holds_steady_limit_auto_across_pages(tmp_path: Path, monkeypatch)
         output_path=out,
     )
 
-    assert "limit=auto" in seen_urls[0]
-    assert "limit=auto" in seen_urls[1]  # Never permanently collapses to 100/50
-    assert slept == [1.5]                # Never permanently ratchets delay up to 7.5s
+    # Page 1 falls back to 100 on its last try; page 2 goes straight back to auto and the 1.5s delay
+    assert [fetch_mod._extract_limit(u) for u in seen_urls] == ["auto", "auto", "auto", 100, "auto"]
+    assert slept == [3.0, 5.0, 8.0, 1.5]
 
     # When a small explicit max_items (<100) is requested, use integer limit instead of 'auto'
     seen_small: list[str] = []
 
-    def fake_get_small(url: str, _settings: Settings) -> dict:
+    def fake_get_small(url: str, _settings: Settings, _dots) -> dict:
         seen_small.append(url)
         return {"data": []}
 
@@ -678,7 +667,7 @@ def test_fetch_progress_dots_emit_per_100_records(tmp_path: Path, monkeypatch, c
     ]
     idx = 0
 
-    def fake_get_json(_url: str, _settings: Settings) -> dict:
+    def fake_get_json(_url: str, _settings: Settings, _dots) -> dict:
         nonlocal idx
         batch = pages[idx]
         idx += 1
@@ -698,7 +687,7 @@ def test_fetch_progress_dots_emit_per_100_records(tmp_path: Path, monkeypatch, c
     # 250 items fetched across 2 pages (150 then 100) -> 2 dots (`..`) cleanly closed before progress line
     assert lines[0] == "    .."
     assert "... 250 comments fetched" in lines[1]
-    assert fetch_mod._DOTS_OPEN is False
+    assert captured.endswith("\n")
 
 
 def test_classify_experience_prioritises_questions() -> None:
@@ -1003,13 +992,13 @@ def test_extract_llm_workers_run_in_parallel_after_first_message(tmp_path: Path,
             assert told_to_stop.wait(timeout=30)
         return llm_mod.LLMExtractionPayload()
 
-    def press_ctrl_c(_count):
+    def press_ctrl_c(_dots, _count):
         raise KeyboardInterrupt
 
     pending[:] = [(f"m{i}", f"m{i}", "") for i in range(500)]
     monkeypatch.setattr(llm_mod, "call_local_llm", held_call)
     monkeypatch.setattr(llm_mod, "ThreadPoolExecutor", SignallingPool)
-    monkeypatch.setattr(llm_mod, "_emit_progress_dots", press_ctrl_c)
+    monkeypatch.setattr(llm_mod.ProgressDots, "emit", press_ctrl_c)
     with pytest.raises(KeyboardInterrupt):
         llm_mod.run_local_llm_extraction("biohacking", settings, workers=4, dot_every=5)
     assert len(started) <= 5 + 4  # the finished requests plus one in flight per worker

@@ -41,27 +41,27 @@ LIMIT_LADDER: tuple[LimitValue, ...] = ("auto", 100, 50)
 MIN_STEPDOWN_LIMIT = 50
 ADAPTIVE_HOLD_CLEAN_PAGES = 20
 DOT_EVERY_RECORDS = 100
-_LAST_USED_LIMIT: LimitValue | None = None
-_LAST_RETRY_COUNT: int = 0
-_DOTS_OPEN: bool = False
 
 
-def _flush_dots_newline() -> None:
-    """Close an open progress-dots line cleanly before printing a status line."""
-    global _DOTS_OPEN
-    if _DOTS_OPEN:
-        print("", flush=True)
-        _DOTS_OPEN = False
+class ProgressDots:
+    """Heartbeat dots for one run, remembering whether their line still needs closing."""
 
+    def __init__(self) -> None:
+        self._line_open = False
 
-def _emit_progress_dots(count: int) -> None:
-    """Print `count` heartbeat dots (one `.` per 100 newly fetched records)."""
-    global _DOTS_OPEN
-    if count <= 0:
-        return
-    prefix = "    " if not _DOTS_OPEN else ""
-    print(prefix + ("." * count), end="", flush=True)
-    _DOTS_OPEN = True
+    def emit(self, count: int) -> None:
+        """Print `count` dots, starting a new indented line if none is open."""
+        if count <= 0:
+            return
+        prefix = "" if self._line_open else "    "
+        print(prefix + ("." * count), end="", flush=True)
+        self._line_open = True
+
+    def close_line(self) -> None:
+        """End an open line of dots cleanly before printing a status line."""
+        if self._line_open:
+            print("", flush=True)
+            self._line_open = False
 
 
 def _limit_rank(val: LimitValue) -> int:
@@ -150,7 +150,7 @@ def _compute_retry_wait(headers: Any, attempt: int, *, status_code: int = 429) -
     return exp_wait
 
 
-def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
+def _http_get_json(url: str, settings: Settings, dots: ProgressDots) -> dict[str, Any]:
     """Fetch JSON from Arctic Shift with transient 422 retry and per-page fallback (`auto -> 100 -> 50`).
 
     Live benchmarks showed Arctic Shift's routine HTTP 422 ("Timeout. Maybe slow down a bit")
@@ -158,8 +158,6 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
     `limit=auto` (returning 150-300 rows). So we hold `limit` steady for the first 2 retries
     and only step down (`auto -> 100 -> 50`) for a single stubborn page on attempt 3+.
     """
-    global _LAST_USED_LIMIT, _LAST_RETRY_COUNT
-    _LAST_RETRY_COUNT = 0
     last_err: Exception | None = None
     current_url = url
     for attempt in range(settings.max_retries):
@@ -172,8 +170,6 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
         )
         try:
             with urllib.request.urlopen(req, timeout=settings.request_timeout_seconds) as resp:
-                _LAST_USED_LIMIT = _extract_limit(current_url)
-                _LAST_RETRY_COUNT = attempt
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
             last_err = err
@@ -189,7 +185,7 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
                     if failed_limit is not None and proposed_limit is not None
                     else ""
                 )
-                _flush_dots_newline()
+                dots.close_line()
                 print(
                     f"    [Arctic Shift busy (HTTP {err.code}{limit_info}) — waiting {int(round(wait))}s "
                     f"before retry {attempt + 1}/{settings.max_retries}...]",
@@ -203,7 +199,7 @@ def _http_get_json(url: str, settings: Settings) -> dict[str, Any]:
             wait = min(60.0, 5.0 * (2**attempt))
             cur_lim = _extract_limit(current_url)
             limit_info = f", limit {cur_lim}" if cur_lim is not None else ""
-            _flush_dots_newline()
+            dots.close_line()
             print(
                 f"    [Network hiccup ({type(err).__name__}{limit_info}) — waiting {int(round(wait))}s "
                 f"before retry {attempt + 1}/{settings.max_retries}...]",
@@ -329,6 +325,7 @@ def fetch_kind(
     last_dot_bucket = fetched // DOT_EVERY_RECORDS
     initial_fetched = fetched
     run_start = time.monotonic()
+    dots = ProgressDots()
     mode = "a" if (append or resume) else "w"
     try:
         with out_path.open(mode, encoding="utf-8") as fh:
@@ -358,10 +355,7 @@ def fetch_kind(
                     params["before"] = cursor_before
 
                 url = f"{settings.arctic_shift_base_url}/{kind}/search?{urllib.parse.urlencode(params)}"
-                global _LAST_USED_LIMIT, _LAST_RETRY_COUNT
-                _LAST_USED_LIMIT = limit
-                _LAST_RETRY_COUNT = 0
-                payload = _http_get_json(url, settings)
+                payload = _http_get_json(url, settings, dots)
 
                 items = payload.get("data") or []
                 if not items:
@@ -411,11 +405,11 @@ def fetch_kind(
                 if progress_every > 0:
                     new_dot_bucket = fetched // DOT_EVERY_RECORDS
                     if new_dot_bucket > last_dot_bucket:
-                        _emit_progress_dots(new_dot_bucket - last_dot_bucket)
+                        dots.emit(new_dot_bucket - last_dot_bucket)
                         last_dot_bucket = new_dot_bucket
 
                 if progress_every > 0 and fetched >= next_progress_mark and oldest_utc is not None:
-                    _flush_dots_newline()
+                    dots.close_line()
                     ts_str = datetime.fromtimestamp(oldest_utc, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                     elapsed_min = max((time.monotonic() - run_start) / 60.0, 1e-6)
                     rate_per_min = (fetched - initial_fetched) / elapsed_min
@@ -443,7 +437,7 @@ def fetch_kind(
                 if settings.request_delay_seconds > 0:
                     time.sleep(settings.request_delay_seconds)
     finally:
-        _flush_dots_newline()
+        dots.close_line()
 
     return FetchResult(
         subreddit=sub_clean,

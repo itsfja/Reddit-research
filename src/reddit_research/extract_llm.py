@@ -40,7 +40,7 @@ from .extract_rules import (
     match_products_with_spans,
     match_symptoms,
 )
-from .fetch import _emit_progress_dots, _flush_dots_newline
+from .fetch import ProgressDots
 from .store import connect_db
 
 DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1/chat/completions"
@@ -571,6 +571,7 @@ def run_local_llm_extraction(
 
     conn = connect_db(settings)
     pool = ThreadPoolExecutor(max_workers=workers)
+    dots = ProgressDots()
     try:
         for attempted, (msg_id, payload) in enumerate(results(), 1):
             if payload is None:
@@ -587,15 +588,15 @@ def run_local_llm_extraction(
                 processed += 1
 
             if dot_every > 0 and attempted % dot_every == 0:
-                _emit_progress_dots(1)
+                dots.emit(1)
                 if attempted % (dot_every * DOTS_PER_STATUS_LINE) == 0:
-                    _flush_dots_newline()
+                    dots.close_line()
                     elapsed = time.monotonic() - started
                     print(_format_status_line(attempted, len(pending), failed, elapsed), flush=True)
     finally:
         # On Ctrl+C, drop queued messages and wait only for those already being processed
         pool.shutdown(wait=True, cancel_futures=True)
-        _flush_dots_newline()
+        dots.close_line()
         conn.close()
 
     return LLMRunSummary(
