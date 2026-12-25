@@ -378,7 +378,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="pill-row" id="subSwitcher"></div>
   </header>
-  <p class="note" id="accuracyNote"></p>
+  <p class="note" id="accuracyNote" style="color: var(--text); font-size: 14px;"></p>
 
   <div class="grid-kpi" id="kpiRow"></div>
 
@@ -433,7 +433,7 @@ function renderHeader() {
   document.getElementById("metaLine").textContent =
     `Generated ${PAYLOAD.generated_utc} · Window: ${cur.overview.date_range} · Source: ${provLabel} · External Cost: ${PAYLOAD.external_cost} · Aggregates only`;
   document.getElementById("accuracyNote").textContent =
-    `Accuracy: ${PAYLOAD.accuracy_note} Figures covering fewer than ${PAYLOAD.min_group} people are left out or shown as <${PAYLOAD.min_group}.`;
+    `These are self-reported Reddit posts, not medical advice. Accuracy: ${PAYLOAD.accuracy_note} Figures covering fewer than ${PAYLOAD.min_group} people are left out or shown as <${PAYLOAD.min_group}.`;
   const sw = document.getElementById("subSwitcher");
   sw.innerHTML = PAYLOAD.subreddits.map(s =>
     `<button class="btn ${s === activeSub ? 'active' : ''}" onclick="setSub('${esc(s)}')">r/${esc(s)}</button>`

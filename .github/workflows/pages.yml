@@ -1,0 +1,48 @@
+name: Publish dashboard
+
+# Publishes one file, the current dashboard, as the project's web page.
+# When a new milestone report is added, change DASHBOARD below and the links in README.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "reports/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  DASHBOARD: reports/2026-12-24/dashboard_both.html
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Copy only the dashboard into the site
+        run: |
+          mkdir -p _site
+          cp "$DASHBOARD" _site/index.html
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v5
